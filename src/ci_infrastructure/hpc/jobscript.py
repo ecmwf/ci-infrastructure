@@ -416,11 +416,12 @@ def render_job_script(
     env: Mapping[str, str] | None = None,
     packages: Sequence[str] = (),
     path_dirs: Sequence[str] = (),
+    dep_env: Mapping[str, str] | None = None,
     sccache: bool = False,
     ships_deps: bool = False,
 ) -> str:
     """`packages`: a kind that publishes several; each installs to `$CI_INSTALL_ROOT/<name>` and is archived here.
-    `path_dirs`: what the deps declare in add-to-path, on the cluster.
+    `path_dirs`, `dep_env`: what the deps declare in add-to-path and add-to-env, on the cluster.
     `ships_deps`: the job unpacks the shipped deps into node-local `$CI_DEPS_DIR`, which the paths may name.
     `sccache`: the staging dir holds sccache and its env file; needs `staging_dir`."""
     shebang, header, body = _split_header(repo_script)
@@ -445,6 +446,7 @@ def render_job_script(
         out.append(f'export LD_LIBRARY_PATH="{lib_dirs}${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}"')
     if path_dirs:
         out.append(f'export PATH="{":".join(path_dirs)}:$PATH"')
+    out.extend(f'export {name}="{value}"' for name, value in (dep_env or {}).items())
     out.append(f'export CI_INSTALL_PREFIX="{install_path}"')
     out.append(f'export CI_INSTALL_ARCHIVE="{install_archive_path(install_path)}"')
     if packages:

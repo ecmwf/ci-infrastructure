@@ -42,6 +42,34 @@ def test_compose_exports_lib_dirs_only_for_deps_that_run_here(tmp_path: Path, st
     assert (f"{dep}/bin" in files["GITHUB_PATH"].read_text(encoding="utf-8")) is exported
 
 
+@pytest.mark.parametrize("clash", [False, True])
+def test_compose_sets_the_declared_env_with_each_deps_prefix(tmp_path: Path, clash: bool) -> None:
+    doc = yaml.safe_load((REPO_ROOT / "actions" / "fetch-deps" / "action.yml").read_text(encoding="utf-8"))
+    (step,) = [s for s in doc["runs"]["steps"] if s.get("id") == "compose-cmake"]
+    files = {k: tmp_path / k for k in ("GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH")}
+    for f in files.values():
+        f.touch()
+    deps = [
+        {"install-path": "/d/orca", "add-to-env": {"PLUGINS_MANIFEST_PATH": "{prefix}/share/plugins"}},
+        {"install-path": "/d/x", "add-to-env": {"PLUGINS_MANIFEST_PATH" if clash else "X_MODE": "{prefix}/y"}},
+    ]
+    env = {
+        "PATH": os.environ["PATH"],
+        "CI_INFRASTRUCTURE_PYTHON": sys.executable,
+        "DEPS_JSON": json.dumps(deps + [{"install-path": "/d/eckit"}]),
+        "STAGE_ONLY": "false",
+        **{k: str(v) for k, v in files.items()},
+    }
+    result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+    written = files["GITHUB_ENV"].read_text(encoding="utf-8")
+    if clash:
+        assert result.returncode != 0
+        assert "two deps set PLUGINS_MANIFEST_PATH" in result.stderr + result.stdout
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "PLUGINS_MANIFEST_PATH=/d/orca/share/plugins\nX_MODE=/d/x/y\n" in written
+
+
 def test_an_unresolved_dep_fails_the_leg_before_fetching_anything(monkeypatch: pytest.MonkeyPatch) -> None:
     from click.testing import CliRunner
 

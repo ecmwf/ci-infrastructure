@@ -138,6 +138,19 @@ def deps_path_dirs(matrix_leg: str, on_cluster: Mapping[str, str]) -> list[str]:
     return out
 
 
+def deps_env(matrix_leg: str, on_cluster: Mapping[str, str]) -> dict[str, str]:
+    """The variables the leg's deps declare in add-to-env, `{prefix}` being each dep's prefix on the cluster."""
+    deps = (json.loads(matrix_leg).get("_resolved") or {}).get("deps") or [] if matrix_leg else []
+    out: dict[str, str] = {}
+    for dep in deps:
+        local = os.path.expandvars(dep["install-path"])
+        for name, value in (dep.get("add-to-env") or {}).items():
+            value = value.replace("{prefix}", on_cluster.get(local, local))
+            if out.setdefault(name, value) != value:
+                raise CIError(f"two deps set {name}: {out[name]!r} and {value!r}")
+    return out
+
+
 def find_active_job_by_name(conn: Any, *, job_name: str, user: str | None) -> int | None:
     """Lowest active jid named ``job_name``, or None (also when ``squeue`` fails).
 
@@ -624,6 +637,7 @@ def submit_wait(
     job_name = jobscript.job_name_for(artifact_name)
     on_cluster = dict(zip(local_prefixes, remote_cmake_prefix.split(":"))) if local_prefixes else {}
     path_dirs = deps_path_dirs(matrix_leg, on_cluster)
+    dep_env = deps_env(matrix_leg, on_cluster)
     rendered = jobscript.render_job_script(
         repo_script=recipe,
         output_path=paths.output,
@@ -635,6 +649,7 @@ def submit_wait(
         marker_wait_timeout=marker_wait_timeout,
         packages=list(packages),
         path_dirs=path_dirs,
+        dep_env=dep_env,
         sccache=sccache,
         ships_deps=bool(local_prefixes),
     )

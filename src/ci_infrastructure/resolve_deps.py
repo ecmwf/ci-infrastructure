@@ -181,6 +181,7 @@ class PackageInfo:
     deps: Sequence[DepSpec]
     meta: bool = False
     add_to_path: Sequence[str] = ()
+    add_to_env: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -224,10 +225,11 @@ class ResolvedDep:
     python_version: str | None
     option: str
     deps_hash: str | None
-    # Install-relative dirs the producer asks its consumers to put on PATH.
+    # Install-relative dirs the producer asks its consumers to put on PATH, and variables to set.
     add_to_path: Sequence[str] = ()
+    add_to_env: tuple[tuple[str, str], ...] = ()
 
-    def to_json(self) -> dict[str, str | bool | list[str] | None]:
+    def to_json(self) -> dict[str, str | bool | list[str] | dict[str, str] | None]:
         return {
             "name": self.name,
             "repo": self.repo,
@@ -244,6 +246,7 @@ class ResolvedDep:
             "option": self.option,
             "deps-hash": self.deps_hash or "",
             "add-to-path": list(self.add_to_path),
+            "add-to-env": dict(self.add_to_env),
         }
 
     @classmethod
@@ -265,6 +268,8 @@ class ResolvedDep:
             option=d["option"],
             deps_hash=d["deps-hash"] or None,
             add_to_path=tuple(d["add-to-path"]),
+            # Absent from deps stored before add-to-env existed.
+            add_to_env=tuple((d.get("add-to-env") or {}).items()),
         )
 
 
@@ -342,6 +347,7 @@ def parse_manifest(text: str, default_repo: str | None = None) -> Manifest:
         deps=own_deps,
         meta=raw.package.meta,
         add_to_path=raw.package.add_to_path,
+        add_to_env=tuple(raw.package.add_to_env.items()),
     )
     packages = {own.prefix: own}
     for prefix, entry in raw.packages.items():
@@ -350,6 +356,7 @@ def parse_manifest(text: str, default_repo: str | None = None) -> Manifest:
             compiler_inputs=list(entry.compiler_inputs),
             deps=[s for d in entry.deps for s in _to_dep_specs(d, repo, bool(entry.allow_stale_deps))],
             add_to_path=entry.add_to_path,
+            add_to_env=tuple(entry.add_to_env.items()),
         )
     # An artifact-prefix is [package] under another name: same compilers, same deps.
     for body in raw.matrix.values():
@@ -1063,6 +1070,7 @@ def resolve_leg(
             option=dep_option,
             deps_hash=deps_hash8,
             add_to_path=tuple(info.add_to_path) if info is not None else (),
+            add_to_env=info.add_to_env if info is not None else (),
         )
         visited[spec.package] = resolved
         expanded[spec.package] = [resolved]

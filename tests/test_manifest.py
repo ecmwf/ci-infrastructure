@@ -77,6 +77,14 @@ def test_add_to_path_takes_dirs_inside_the_install_tree() -> None:
             PackageTable.model_validate({**_PACKAGE, "add-to-path": [bad]})
 
 
+def test_add_to_env_takes_variable_names_and_plain_values() -> None:
+    table = PackageTable.model_validate({**_PACKAGE, "add-to-env": {"PLUGINS_MANIFEST_PATH": "{prefix}/share/plugins"}})
+    assert table.add_to_env == {"PLUGINS_MANIFEST_PATH": "{prefix}/share/plugins"}
+    for bad in [{"PATH": "bin"}, {"LD_LIBRARY_PATH": "lib"}, {"lower": "x"}, {"X": "$HOME"}, {"X": 'a"b'}]:
+        with pytest.raises(ValidationError, match="add-to-env"):
+            PackageTable.model_validate({**_PACKAGE, "add-to-env": bad})
+
+
 @pytest.mark.parametrize(("value", "level"), [(None, ""), ("require-decision", ""), ("all", "all"), (2, "2")], ids=str)
 def test_run_default_is_the_level_of_an_undecided_pull_request(value: object, level: str) -> None:
     downstream = {} if value is None else {"run-default": value}

@@ -36,6 +36,13 @@ It is a list because a package may compile several languages, e.g. both C++ and 
 A package that compiles nothing, such as ``ecbuild``, declares ``compiler-inputs = []``.
 A package whose tools its consumers' tests run lists the directories of its install tree to put on their ``PATH``,
 e.g. ``add-to-path = ["bin"]`` for ``eccodes``' ``grib_ls``; by default nothing goes on ``PATH``.
+``add-to-env`` lists environment variables to set in its consumers' build jobs;
+``{prefix}`` in a value stands for the package's install prefix there.
+An eckit plugin such as ``atlas-orca`` declares ``add-to-env = { PLUGINS_MANIFEST_PATH = "{prefix}/share/plugins" }``,
+since each dependency is installed under its own prefix, where eckit does not look for plugin manifests.
+Two dependencies of one job must not set the same variable to different values.
+``PATH``, ``LD_LIBRARY_PATH``, and ``CMAKE_PREFIX_PATH`` are not allowed there:
+the first has ``add-to-path``, and the CI composes the other two itself.
 
 The required field ``visibility`` is ``"private"`` or ``"public"``.
 **Declare ``"public"`` only once both the security and exposure risks are understood.**

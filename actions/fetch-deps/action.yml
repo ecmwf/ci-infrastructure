@@ -6,8 +6,8 @@ name: Fetch resolved deps
 description: >
   Download each resolved dep from the S3 store (`ARTIFACT_S3_*`, `AWS_*` in the
   job env) into its install path, emit the CMAKE_PREFIX_PATH covering them and
-  prepend their lib dirs to LD_LIBRARY_PATH, and the dirs each declares in add-to-path
-  to PATH, for later steps.
+  prepend their lib dirs to LD_LIBRARY_PATH and the dirs each declares in add-to-path
+  to PATH, and set the variables each declares in add-to-env, for later steps.
 
 inputs:
   deps-json:
@@ -77,6 +77,15 @@ runs:
         path_dirs = [f"{p}/{rel}" for p, d in zip(paths, deps) for rel in d.get("add-to-path") or []]
         with open(os.environ["GITHUB_PATH"], "a") as gh_path:
             gh_path.writelines(f"{d}\n" for d in reversed(path_dirs))
+        # add-to-env, e.g. atlas-orca's PLUGINS_MANIFEST_PATH; {prefix} is the dep's install path.
+        env_vars: dict[str, str] = {}
+        for p, d in zip(paths, deps):
+            for name, value in (d.get("add-to-env") or {}).items():
+                value = value.replace("{prefix}", p)
+                if env_vars.setdefault(name, value) != value:
+                    raise SystemExit(f"::error::two deps set {name}: {env_vars[name]!r} and {value!r}")
+        with open(os.environ["GITHUB_ENV"], "a") as env:
+            env.writelines(f"{name}={value}\n" for name, value in env_vars.items())
         PY
       env:
         DEPS_JSON: ${{ inputs.deps-json }}
