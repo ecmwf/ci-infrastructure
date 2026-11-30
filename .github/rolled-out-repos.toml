@@ -22,6 +22,8 @@ title = "Regenerate downstream-CI workflows"
 [repos.mir]
 [repos.fdb]
 [repos.gribjump]
+[repos.multio]
+[repos.pgen]
 
 [repos.odc]
 labels = ["downstream-ci-not-needed"]
