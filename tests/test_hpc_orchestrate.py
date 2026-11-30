@@ -631,7 +631,7 @@ def test_declared_env_follows_its_dep_onto_the_cluster(monkeypatch: pytest.Monke
     leg = (
         '{"_resolved": {"deps": ['
         '{"install-path": "$RUNNER_TEMP/install/orca",'
-        ' "add-to-env": {"PLUGINS_MANIFEST_PATH": "{prefix}/share/plugins"}},'
+        ' "set-env": {"PLUGINS_MANIFEST_PATH": "{prefix}/share/plugins"}},'
         '{"install-path": "$RUNNER_TEMP/install/eckit"}]}}'
     )
     on_cluster = {"/r/install/orca": "/s/deps/orca", "/r/install/eckit": "/s/deps/eckit"}

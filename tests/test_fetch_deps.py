@@ -50,8 +50,8 @@ def test_compose_sets_the_declared_env_with_each_deps_prefix(tmp_path: Path, cla
     for f in files.values():
         f.touch()
     deps = [
-        {"install-path": "/d/orca", "add-to-env": {"PLUGINS_MANIFEST_PATH": "{prefix}/share/plugins"}},
-        {"install-path": "/d/x", "add-to-env": {"PLUGINS_MANIFEST_PATH" if clash else "X_MODE": "{prefix}/y"}},
+        {"install-path": "/d/orca", "set-env": {"PLUGINS_MANIFEST_PATH": "{prefix}/share/plugins"}},
+        {"install-path": "/d/x", "set-env": {"PLUGINS_MANIFEST_PATH" if clash else "X_MODE": "{prefix}/y"}},
     ]
     env = {
         "PATH": os.environ["PATH"],

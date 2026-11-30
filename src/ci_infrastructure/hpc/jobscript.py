@@ -421,7 +421,7 @@ def render_job_script(
     ships_deps: bool = False,
 ) -> str:
     """`packages`: a kind that publishes several; each installs to `$CI_INSTALL_ROOT/<name>` and is archived here.
-    `path_dirs`, `dep_env`: what the deps declare in add-to-path and add-to-env, on the cluster.
+    `path_dirs`, `dep_env`: what the deps declare in add-to-path and set-env, on the cluster.
     `ships_deps`: the job unpacks the shipped deps into node-local `$CI_DEPS_DIR`, which the paths may name.
     `sccache`: the staging dir holds sccache and its env file; needs `staging_dir`."""
     shebang, header, body = _split_header(repo_script)

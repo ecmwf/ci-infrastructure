@@ -82,16 +82,16 @@ def _check_install_dirs(v: tuple[str, ...]) -> tuple[str, ...]:
 _RESERVED_ENV = frozenset({"PATH", "LD_LIBRARY_PATH", "CMAKE_PREFIX_PATH"})
 
 
-def _check_add_to_env(v: dict[str, str]) -> dict[str, str]:
+def _check_set_env(v: dict[str, str]) -> dict[str, str]:
     for name, value in v.items():
         if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", name) or name in _RESERVED_ENV:
             raise ValueError(
-                f"'add-to-env' takes environment variable names other than {', '.join(sorted(_RESERVED_ENV))}; "
+                f"'set-env' takes environment variable names other than {', '.join(sorted(_RESERVED_ENV))}; "
                 f"got {name!r}"
             )
         # Exported in double quotes on the cluster, and one line of GITHUB_ENV on a runner.
         if any(c in value for c in '"$`\\\n'):
-            raise ValueError(f"'add-to-env' values cannot contain quotes, $, backticks, or newlines; got {value!r}")
+            raise ValueError(f"'set-env' values cannot contain quotes, $, backticks, or newlines; got {value!r}")
     return v
 
 
@@ -146,9 +146,9 @@ class PackageTable(_Table):
         description="Directories of the install tree, relative to it, that a consumer's build job puts on `PATH`, "
         'e.g. `["bin"]` for tools the consumer\'s tests run. Nothing by default.',
     )
-    add_to_env: dict[str, str] = Field(
+    set_env: dict[str, str] = Field(
         default_factory=dict,
-        alias="add-to-env",
+        alias="set-env",
         description="Environment variables a consumer's build job sets; `{prefix}` in a value stands for this "
         'package\'s install prefix, e.g. `{ PLUGINS_MANIFEST_PATH = "{prefix}/share/plugins" }`. Nothing by default.',
     )
@@ -249,10 +249,10 @@ class PackageTable(_Table):
     def _add_to_path(cls, v: tuple[str, ...]) -> tuple[str, ...]:
         return _check_install_dirs(v)
 
-    @field_validator("add_to_env")
+    @field_validator("set_env")
     @classmethod
-    def _add_to_env(cls, v: dict[str, str]) -> dict[str, str]:
-        return _check_add_to_env(v)
+    def _set_env(cls, v: dict[str, str]) -> dict[str, str]:
+        return _check_set_env(v)
 
     @model_validator(mode="after")
     def _prefix_defaults_to_name(self) -> PackageTable:
@@ -416,8 +416,8 @@ class PackageEntry(_Table):
     add_to_path: tuple[str, ...] = Field(
         default=(), alias="add-to-path", description="As `[package].add-to-path`, for this package."
     )
-    add_to_env: dict[str, str] = Field(
-        default_factory=dict, alias="add-to-env", description="As `[package].add-to-env`, for this package."
+    set_env: dict[str, str] = Field(
+        default_factory=dict, alias="set-env", description="As `[package].set-env`, for this package."
     )
     allow_stale_deps: bool | None = Field(
         default=None,
@@ -436,10 +436,10 @@ class PackageEntry(_Table):
     def _add_to_path(cls, v: tuple[str, ...]) -> tuple[str, ...]:
         return _check_install_dirs(v)
 
-    @field_validator("add_to_env")
+    @field_validator("set_env")
     @classmethod
-    def _add_to_env(cls, v: dict[str, str]) -> dict[str, str]:
-        return _check_add_to_env(v)
+    def _set_env(cls, v: dict[str, str]) -> dict[str, str]:
+        return _check_set_env(v)
 
 
 class TriggerDownstreamTable(_Table):

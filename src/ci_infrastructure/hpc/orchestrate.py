@@ -139,12 +139,12 @@ def deps_path_dirs(matrix_leg: str, on_cluster: Mapping[str, str]) -> list[str]:
 
 
 def deps_env(matrix_leg: str, on_cluster: Mapping[str, str]) -> dict[str, str]:
-    """The variables the leg's deps declare in add-to-env, `{prefix}` being each dep's prefix on the cluster."""
+    """The variables the leg's deps declare in set-env, `{prefix}` being each dep's prefix on the cluster."""
     deps = (json.loads(matrix_leg).get("_resolved") or {}).get("deps") or [] if matrix_leg else []
     out: dict[str, str] = {}
     for dep in deps:
         local = os.path.expandvars(dep["install-path"])
-        for name, value in (dep.get("add-to-env") or {}).items():
+        for name, value in (dep.get("set-env") or {}).items():
             value = value.replace("{prefix}", on_cluster.get(local, local))
             if out.setdefault(name, value) != value:
                 raise CIError(f"two deps set {name}: {out[name]!r} and {value!r}")
