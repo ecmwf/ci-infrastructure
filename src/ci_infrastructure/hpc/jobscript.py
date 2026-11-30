@@ -394,11 +394,13 @@ def _sccache_block(staging_dir: str) -> list[str]:
         "  # Source, build tree and deps sit under per-job and per-commit paths; strip them from the keys.",
         f'  export SCCACHE_BASEDIRS="$CI_SOURCE_DIR:${{CI_DEPS_DIR:+$CI_DEPS_DIR:}}${{TMPDIR:-/tmp}}:{staging_dir}"',
         "  # sccache does not start when its storage fails; build uncached then.",
-        "  if sccache --start-server; then",
+        "  if SCCACHE_IDLE_TIMEOUT=0 sccache --start-server; then",
         "    export CMAKE_C_COMPILER_LAUNCHER=sccache CMAKE_CXX_COMPILER_LAUNCHER=sccache",
         "  else",
         '    echo "ci: sccache did not start; building without it"',
         "  fi",
+        "  # The server keeps the store credentials; the build and its tests need none.",
+        "  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY",
         "fi",
     ]
 

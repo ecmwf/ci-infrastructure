@@ -14,6 +14,8 @@ and runs it in the job's container;
 on HPC, :action:`build-on-hpc` submits it as a SLURM job (see :doc:`hpc`).
 Either way the recipe renders to one shell script,
 and ``ci-infrastructure-render`` prints that same script for you to run by hand.
+In CI the script runs without the artifact store's credentials (``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY``):
+only the sccache server, started before it, keeps them, so tests that look for AWS credentials find none.
 
 Shared Jinja templates
 ----------------------
