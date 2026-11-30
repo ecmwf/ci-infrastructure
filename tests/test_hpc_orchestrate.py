@@ -620,6 +620,25 @@ def test_declared_path_dirs_follow_their_dep_onto_the_cluster(monkeypatch: pytes
     assert orch.deps_path_dirs("", on_cluster) == []
 
 
+def test_jobscript_sets_the_declared_env() -> None:
+    script = _script(dep_env={"PLUGINS_MANIFEST_PATH": "/s/deps/orca/share/plugins"})
+    assert 'export PLUGINS_MANIFEST_PATH="/s/deps/orca/share/plugins"' in script
+    assert "PLUGINS_MANIFEST_PATH" not in _script()
+
+
+def test_declared_env_follows_its_dep_onto_the_cluster(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RUNNER_TEMP", "/r")
+    leg = (
+        '{"_resolved": {"deps": ['
+        '{"install-path": "$RUNNER_TEMP/install/orca",'
+        ' "set-env": {"PLUGINS_MANIFEST_PATH": "{prefix}/share/plugins"}},'
+        '{"install-path": "$RUNNER_TEMP/install/eckit"}]}}'
+    )
+    on_cluster = {"/r/install/orca": "/s/deps/orca", "/r/install/eckit": "/s/deps/eckit"}
+    assert orch.deps_env(leg, on_cluster) == {"PLUGINS_MANIFEST_PATH": "/s/deps/orca/share/plugins"}
+    assert orch.deps_env("", on_cluster) == {}
+
+
 def test_stop_local_submitters_signals_only_this_artifacts_submit_wait(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

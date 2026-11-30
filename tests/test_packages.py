@@ -31,6 +31,7 @@ from ci_infrastructure.resolve_deps import (
     PackageSpec,
     Ref,
     Repo,
+    ResolvedDep,
     ResolveError,
     Sha,
     build_order,
@@ -481,6 +482,22 @@ def test_a_dep_carries_the_dirs_its_package_puts_on_path() -> None:
         [replace(_consumer_dep("cxxmath"), repo=Repo("org/cxxmath"))], {(Repo("org/cxxmath"), Ref("master")): m}
     )
     assert [d.to_json()["add-to-path"] for d in deps] == [["bin"]]
+
+
+@pytest.mark.usefixtures("offline")
+def test_a_dep_carries_the_env_its_package_declares() -> None:
+    producer = _BINDINGS.replace(
+        'repo = "org/cxxmath"\n',
+        'repo = "org/cxxmath"\nset-env = { PLUGINS_MANIFEST_PATH = "{prefix}/share/plugins" }\n',
+        1,
+    )
+    m = parse_manifest(producer)
+    deps, _ = _resolve(
+        [replace(_consumer_dep("cxxmath"), repo=Repo("org/cxxmath"))], {(Repo("org/cxxmath"), Ref("master")): m}
+    )
+    (dep,) = deps
+    assert dep.to_json()["set-env"] == {"PLUGINS_MANIFEST_PATH": "{prefix}/share/plugins"}
+    assert ResolvedDep.from_json(dep.to_json(), "artifact").set_env == dep.set_env
 
 
 def _resolve_fork_sibling(published_in_run: frozenset[str]) -> tuple[list[Any], dict[Any, Any]]:

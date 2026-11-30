@@ -26,7 +26,7 @@ the job waits for it, unpacks everything into the node-local ``$TMPDIR`` and bui
 The dependencies travel in one archive, which the job unpacks into ``$CI_DEPS_DIR``:
 creating their files on the shared filesystem took the runner up to half a minute for ``eckit`` alone.
 ``CMAKE_PREFIX_PATH`` points at the shipped dependencies, ``LD_LIBRARY_PATH`` at their libraries,
-and ``PATH`` at the directories each declares in ``add-to-path``.
+and ``PATH`` at the directories each declares in ``add-to-path``; the variables in ``set-env`` are set as declared.
 The cluster therefore needs no GitHub token.
 When the runner has an sccache bucket (``SCCACHE_BUCKET``),
 the sccache that :action:`setup-sccache` installs and a file with its configuration and credentials go into the staging directory too,
