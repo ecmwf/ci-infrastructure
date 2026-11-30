@@ -340,10 +340,17 @@ def test_sccache_block_builds_uncached_when_sccache_does_not_start(
     fake = staging / "tools" / "sccache"
     fake.write_text(f"#!/bin/sh\nexit {0 if starts else 2}\n")
     fake.chmod(0o755)
-    (staging / "sccache.env").write_text(jobscript.sccache_env_file({"SCCACHE_BUCKET": "b"}))
+    (staging / "sccache.env").write_text(
+        jobscript.sccache_env_file({"SCCACHE_BUCKET": "b", "AWS_ACCESS_KEY_ID": "k", "AWS_SECRET_ACCESS_KEY": "s"})
+    )
     block = "\n".join(jobscript._sccache_block(str(staging)))
     out = subprocess.run(
-        ["bash", "-euc", f'{block}\necho "$SCCACHE_BUCKET|${{CMAKE_CXX_COMPILER_LAUNCHER:-}}|$SCCACHE_BASEDIRS"'],
+        [
+            "bash",
+            "-euc",
+            f'{block}\necho "$SCCACHE_BUCKET|${{CMAKE_CXX_COMPILER_LAUNCHER:-}}|$SCCACHE_BASEDIRS|'
+            '${AWS_ACCESS_KEY_ID:-}${AWS_SECRET_ACCESS_KEY:-}"',
+        ],
         capture_output=True,
         text=True,
         check=True,
@@ -355,7 +362,7 @@ def test_sccache_block_builds_uncached_when_sccache_does_not_start(
         },
     ).stdout
     deps_dir = f"{tmp_path}/ci-deps-9-1:" if deps else ""
-    assert out.splitlines()[-1] == f"b|{launcher}|{tmp_path}/ci-src-9-1:{deps_dir}{tmp_path}:{staging}"
+    assert out.splitlines()[-1] == f"b|{launcher}|{tmp_path}/ci-src-9-1:{deps_dir}{tmp_path}:{staging}|"
     assert not (staging / "sccache.env").exists()
 
 

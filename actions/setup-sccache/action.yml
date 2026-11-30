@@ -119,3 +119,14 @@ runs:
             exit 1
             ;;
         esac
+
+    # The server keeps the store credentials, so run-job-script can drop them for the
+    # job script, whose tests need none. No idle timeout: a server the script restarts has none.
+    - name: Start sccache
+      shell: bash
+      run: |
+        if SCCACHE_IDLE_TIMEOUT=0 sccache --start-server; then
+          exit 0
+        fi
+        echo "::warning::sccache did not start; building without it"
+        printf '%s=\n' RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER >> "$GITHUB_ENV"
