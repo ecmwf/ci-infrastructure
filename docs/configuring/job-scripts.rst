@@ -103,6 +103,11 @@ A leg sets ``python-version`` as a string, e.g. ``"3.11"``, never a number.
 ``get_python_via_uv`` from ``ci-infrastructure/python.j2`` creates a venv with that Python and activates it;
 uv downloads the Python if the image lacks it.
 CMake's FindPython then finds the venv first.
+The macro also installs the deps' wheels, from ``<prefix>/wheels`` of each prefix on ``CMAKE_PREFIX_PATH``, in one resolve,
+and pins them in ``UV_CONSTRAINT``:
+every later ``uv pip install`` of the job keeps a dep's build rather than take the same package from the index,
+and fails when a requirement rules that build out.
+A recipe that creates its venv by other means calls ``install_dep_wheels`` after activating it.
 
 .. code:: jinja
 
@@ -121,11 +126,10 @@ A pure Python project
 A package that compiles nothing extends ``python-runner.sh.j2``, ``python-atos.sh.j2``
 or, for both lanes, ``python-all-lanes.sh.j2``.
 The recipe builds a wheel of ``$CI_SOURCE_DIR`` with ``uv build`` into ``$CI_INSTALL_PREFIX/wheels``,
-installs it into a fresh venv together with the wheels of the leg's deps, runs ``python -m pytest`` in ``$CI_SOURCE_DIR``,
+installs it into a fresh venv that already holds the wheels of the leg's deps, runs ``python -m pytest`` in ``$CI_SOURCE_DIR``,
 and on HPC archives the install tree.
-The wheel is what the leg publishes, and what a downstream Python package installs:
-the deps' wheels are taken from ``<prefix>/wheels`` of each prefix on ``CMAKE_PREFIX_PATH``,
-in one resolve with the package, so a dep's wheel wins over the same package from the index.
+The wheel is what the leg publishes, and what a downstream Python package installs;
+the deps' wheels come in as for ``get_python_via_uv`` above, so a dep's wheel wins over the same package from the index.
 The tests run against the installed wheel, i.e. what users get.
 
 A dep is requested without a Python version, so a pure Python wheel is published by a kind whose leg has no ``python-version``,

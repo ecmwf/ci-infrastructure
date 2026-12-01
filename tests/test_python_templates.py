@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""python-{runner,atos,all-lanes}.sh.j2: a wheel, installed with the deps' wheels, then pytest."""
+"""python-{runner,atos,all-lanes}.sh.j2: a wheel, installed into a venv holding the deps' wheels, then pytest."""
 
 from __future__ import annotations
 
@@ -34,7 +34,9 @@ def _render(source: str = RUNNER, leg: dict[str, Any] | None = None, execution: 
 def test_runner_builds_installs_and_tests_the_wheel() -> None:
     out = _render()
     assert "UV_PYTHON_PREFERENCE=only-managed uv venv --clear --python 3.12" in out
-    assert out.index('uv build --wheel --out-dir "$wheels" "$CI_SOURCE_DIR"') < out.index("uv pip install")
+    assert out.index('uv build --wheel --out-dir "$wheels" "$CI_SOURCE_DIR"') < out.index(
+        'uv pip install "${own_wheels'
+    )
     assert '"${own_wheels[0]}" pytest\n' in out
     assert out.rstrip().endswith("python -m pytest")
     assert "cmake" not in out and "#SBATCH" not in out
@@ -148,6 +150,38 @@ def test_a_dep_wheel_on_the_prefix_path_satisfies_the_requirement(tmp_path: Path
     assert [p.name for p in (tmp_path / "install" / "wheels").glob("*.whl")] == [
         "ci_infra_test_project-0.1-py2.py3-none-any.whl"
     ]
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
+def test_a_later_install_keeps_the_dep_wheel_over_the_index(tmp_path: Path) -> None:
+    """A newer release on the index neither replaces the dep's build nor satisfies a pin above it."""
+    for version, dest in (("9.9.dev1", tmp_path / "dep" / "wheels"), ("10.0", tmp_path / "index")):
+        src = _project(tmp_path / version, "ci-infra-test-upstream", version, [])
+        subprocess.run(["uv", "build", "-q", "--wheel", "-o", dest, src], check=True)
+    recipe = (
+        '{% import "ci-infrastructure/python.j2" as py %}\n'
+        'uv venv -q --clear "$TMPDIR/ci-python"\n'
+        '. "$TMPDIR/ci-python/bin/activate"\n'
+        "{{ py.install_dep_wheels() }}\n"
+        "uv pip install -q --upgrade ci-infra-test-upstream\n"
+        "uv pip show ci-infra-test-upstream | grep '^Version:'\n"
+        "! uv pip install -q 'ci-infra-test-upstream>=10'\n"
+    )
+    script = tmp_path / "job.sh"
+    script.write_text(
+        jobscript.render_job_template(
+            template_source=recipe, template_name="t", leg={"platform": "x"}, execution="runner"
+        )
+    )
+    env = {
+        **os.environ,
+        "TMPDIR": str(tmp_path),
+        "CMAKE_PREFIX_PATH": str(tmp_path / "dep"),
+        "UV_NO_INDEX": "1",
+        "UV_FIND_LINKS": str(tmp_path / "index"),
+    }
+    out = subprocess.run(["bash", "-eu", script], env=env, check=True, capture_output=True, text=True).stdout
+    assert out.strip() == "Version: 9.9.dev1"
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")

@@ -7,8 +7,7 @@
    Also the base of python-atos.sh.j2.
 
    The wheel goes to $CI_INSTALL_PREFIX/wheels, which is the artifact a
-   downstream leg installs. A dep's wheels are found in <prefix>/wheels of each
-   prefix on CMAKE_PREFIX_PATH (";" on a runner, ":" on HPC). #}
+   downstream leg installs. The deps' wheels go into the venv first, see python.j2. #}
 {% import "ci-infrastructure/python.j2" as py %}
 {% block header %}
 {% endblock %}
@@ -27,6 +26,7 @@ export UV_TORCH_BACKEND="{{ torch_backend | default("auto") }}"
 {% else %}
 uv venv --clear "${TMPDIR:-/tmp}/ci-python"
 . "${TMPDIR:-/tmp}/ci-python/bin/activate"
+{{ py.install_dep_wheels() }}
 {% endif %}
 {% endblock %}
 {% block preflight %}
@@ -46,21 +46,13 @@ uv build --wheel --out-dir "$wheels" "$CI_SOURCE_DIR"
 {% endblock %}
 
 {% block install %}
-dep_wheels=()
-IFS=';:' read -ra dep_prefixes <<<"${CMAKE_PREFIX_PATH:-}"
-for prefix in ${dep_prefixes[@]+"${dep_prefixes[@]}"}; do
-  for whl in "$prefix"/wheels/*.whl; do
-    if [ -e "$whl" ]; then dep_wheels+=("$whl"); fi
-  done
-done
 own_wheels=("$wheels"/*.whl)
 if [ ! -e "${own_wheels[0]}" ] || [ -n "${own_wheels[1]:-}" ]; then
   echo "::error::expected one wheel in $wheels, found: ${own_wheels[*]}"
   exit 1
 fi
-# The +-expansions keep empty arrays working under set -u in bash < 4.4.
-# One resolve, so the deps' wheels win over the same packages from the index.
-uv pip install ${dep_wheels[@]+"${dep_wheels[@]}"} "${own_wheels[0]}{{ ('[' ~ extras ~ ']') if extras | default('') else '' }}" {% block test_requirements %}{% if tests %}pytest{% endif %}{% endblock %}
+# The deps' wheels are in the venv already, and UV_CONSTRAINT keeps them.
+uv pip install "${own_wheels[0]}{{ ('[' ~ extras ~ ']') if extras | default('') else '' }}" {% block test_requirements %}{% if tests %}pytest{% endif %}{% endblock %}
 
 {% endblock %}
 
