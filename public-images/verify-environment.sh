@@ -186,7 +186,7 @@ fi
 
 # What every base provides (docs/reference/runners.rst, "Keep the base images
 # uniform"); the variants inherit it.
-for header in zlib.h ncurses.h openssl/ssl.h; do
+for header in zlib.h ncurses.h openssl/ssl.h uuid/uuid.h; do
   [ -f "/usr/include/$header" ] || fail "/usr/include/$header is missing; every base lists the library providing it"
 done
 # Debian and Ubuntu install it under the multiarch directory.
@@ -197,7 +197,7 @@ for tool in git gh curl wget cmake ninja make bison flex jq unzip bzip2 zstd sud
   command -v "$tool" >/dev/null || missing="$missing $tool"
 done
 [ -z "$missing" ] || fail "missing from PATH:$missing; every base lists the package providing each"
-echo "uniform: zlib, ncurses, OpenSSL and libcurl headers, git, gh, curl, wget, cmake, ninja, make, bison, flex, jq, unzip, bzip2, zstd, sudo, gpg, diffutils, procps"
+echo "uniform: zlib, ncurses, OpenSSL, libuuid and libcurl headers, git, gh, curl, wget, cmake, ninja, make, bison, flex, jq, unzip, bzip2, zstd, sudo, gpg, diffutils, procps"
 
 if [ "$mode" = image ]; then
   # gfortran-N Depends on gcc-N, so a GNU toolchain can arrive as another package's
