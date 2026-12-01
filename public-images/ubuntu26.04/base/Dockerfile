@@ -38,6 +38,7 @@ RUN apt-get update && apt-get install -y --allow-remove-essential \
     python-is-python3 \
     libssl-dev \
     zlib1g-dev \
+    uuid-dev \
     libcurl4-openssl-dev \
     libncurses-dev \
     build-essential- \

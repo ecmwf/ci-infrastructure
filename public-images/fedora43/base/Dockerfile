@@ -33,6 +33,7 @@ RUN dnf -y install \
     python3-pytest \
     openssl-devel \
     zlib-devel \
+    libuuid-devel \
     libcurl-devel \
     ncurses-devel \
     gh \

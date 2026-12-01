@@ -37,6 +37,7 @@ RUN pacman -Syu --noconfirm --disable-sandbox \
     python-pytest \
     openssl \
     zlib \
+    util-linux-libs \
     ncurses \
     github-cli \
  && pacman -Scc --noconfirm
