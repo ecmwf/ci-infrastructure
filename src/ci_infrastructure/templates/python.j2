@@ -4,10 +4,34 @@
    {% import "ci-infrastructure/python.j2" as py %}
    {{ py.get_python_via_uv(python_version) }}
 
-   Creates a venv with that uv-managed CPython (downloaded if missing) and
-   activates it; CMake's FindPython then finds the venv first. #}
+   Creates a venv with that uv-managed CPython (downloaded if missing),
+   activates it and installs the deps' wheels into it (install_dep_wheels);
+   CMake's FindPython then finds the venv first. #}
 
 {% macro get_python_via_uv(version) -%}
 UV_PYTHON_PREFERENCE=only-managed uv venv --clear --python {{ version | sh }} "${TMPDIR:-/tmp}/ci-python"
 . "${TMPDIR:-/tmp}/ci-python/bin/activate"
+{{ install_dep_wheels() }}
+{%- endmacro %}
+
+{# Installs the wheels in <prefix>/wheels of each prefix on CMAKE_PREFIX_PATH (";" on a
+   runner, ":" on HPC) into the active venv, in one resolve, and pins them through
+   UV_CONSTRAINT: every later `uv pip install` of the job keeps the deps' builds rather
+   than take the same packages from the index, or fails when it cannot. #}
+{% macro install_dep_wheels() -%}
+dep_wheels=()
+IFS=';:' read -ra dep_prefixes <<<"${CMAKE_PREFIX_PATH:-}"
+for prefix in ${dep_prefixes[@]+"${dep_prefixes[@]}"}; do
+  for whl in "$prefix"/wheels/*.whl; do
+    if [ -e "$whl" ]; then dep_wheels+=("$whl"); fi
+  done
+done
+if [ -n "${dep_wheels[0]:-}" ]; then
+  uv pip install "${dep_wheels[@]}"
+  for whl in "${dep_wheels[@]}"; do
+    name="${whl##*/}"
+    echo "${name%%-*} @ file://$whl"
+  done >"$VIRTUAL_ENV/dep-wheels.txt"
+  export UV_CONSTRAINT="${UV_CONSTRAINT:+$UV_CONSTRAINT }$VIRTUAL_ENV/dep-wheels.txt"
+fi
 {%- endmacro %}
