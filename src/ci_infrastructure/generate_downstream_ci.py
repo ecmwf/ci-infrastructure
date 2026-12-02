@@ -1012,6 +1012,11 @@ def _hpc_build_step(mk: MatrixKind) -> Step:
 _CHECK_RUN_WHEN: Final = "github.event_name == 'workflow_dispatch' && inputs.from-jobs != '[]'"
 _REPORT_CHECK_RUNS_ACTION: Final = "ecmwf/ci-infrastructure/actions/report-check-runs@main"
 _ANNOUNCE_IMAGE_ACTION: Final = "ecmwf/ci-infrastructure/actions/announce-image@main"
+# A called workflow's jobs get at most what the calling job grants, and without a
+# `permissions:` block that is the repo's default token: under the read-only default,
+# check-finish's `actions: read` fails the whole caller at startup. Must cover every
+# job of cross-repo-trigger{-hpc}.yml.
+_CROSS_REPO_TRIGGER_PERMISSIONS: Final = {"actions": "read", "contents": "read"}
 _RUN_URL: Final = "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
 
@@ -1907,6 +1912,7 @@ def _orchestrator_job(
         "needs": ["validate", _RESOLVE_JOB_ID, REBUILD_JOB_ID, *dep_job_ids],
         "if": f"${{{{ !cancelled() && !failure() && {succeeded} }}}}",
         "uses": f"{crepo}/.github/workflows/cross-repo-trigger{lane_suffix(lane)}.yml@{cref}",
+        "permissions": dict(_CROSS_REPO_TRIGGER_PERMISSIONS),
         "with": {
             **_consumer_inputs(cref, from_jobs),
             "resolved": f"${{{{ needs.{_RESOLVE_JOB_ID}.outputs.{seg} }}}}",
