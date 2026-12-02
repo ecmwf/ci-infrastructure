@@ -17,6 +17,21 @@ on:
 # The `hpc` VM runners from runners-infra-hpc, in the atos-citester image from
 # ci-container-images. No user is passed: the image's ssh config defaults to citester.
 jobs:
+  # On the host, so it runs even where the container jobs cannot start.
+  resources:
+    name: runner resources
+    runs-on: hpc
+    steps:
+      - name: Runner resources
+        shell: bash
+        run: |
+          echo "runner: ${RUNNER_NAME} on $(hostname)"
+          nproc
+          free -m
+          df -h / /opt /var /tmp "${RUNNER_TEMP}" 2>/dev/null || df -h
+          lsblk 2>/dev/null || true
+          command -v docker podman || echo "no docker or podman"
+
   ssh:
     name: ssh to HPC (${{ matrix.site }})
     strategy: &sites
