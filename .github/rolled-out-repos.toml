@@ -24,6 +24,8 @@ title = "Regenerate downstream-CI workflows"
 [repos.gribjump]
 [repos.multio]
 [repos.pgen]
+[repos.dhskit]
+[repos.mars-server]
 
 [repos.odc]
 labels = ["downstream-ci-not-needed"]
@@ -119,5 +121,9 @@ mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.pdbufr]
+mode = "pr"
+labels = ["downstream-ci-not-needed"]
+
+[repos.earthkit-geo]
 mode = "pr"
 labels = ["downstream-ci-not-needed"]
