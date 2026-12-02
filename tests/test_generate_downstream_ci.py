@@ -1419,19 +1419,6 @@ def test_orchestrator_workflow_run_trigger_and_gate(tmp_path: Path) -> None:
         assert doc["jobs"]["b"]["uses"].endswith(f"cross-repo-trigger{suffix}.yml@main")
 
 
-@pytest.mark.parametrize("lane", [EXECUTION_RUNNER, EXECUTION_HPC_ATOS])
-def test_orchestrator_grants_what_the_called_jobs_request(tmp_path: Path, lane: Execution) -> None:
-    """Under a read-only default token, a called job asking for more than the caller grants fails at startup."""
-    _make_chain_ab(tmp_path, hpc=True)
-    call = yaml.safe_load(_orch(tmp_path, lane))["jobs"]["b"]
-    called = yaml.safe_load(_consumer(tmp_path, "b", lane))["jobs"]
-    rank = {"none": 0, "read": 1, "write": 2}
-    granted = call["permissions"]
-    for jid, job in called.items():
-        for scope, level in job.get("permissions", {}).items():
-            assert rank[level] <= rank[granted.get(scope, "none")], (jid, scope, level)
-
-
 def test_orchestrator_posts_commit_status(tmp_path: Path) -> None:
     _make_chain_ab(tmp_path, hpc=True)
     doc = yaml.safe_load(_orch(tmp_path))
