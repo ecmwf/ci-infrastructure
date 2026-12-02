@@ -14,8 +14,8 @@ on:
         type: boolean
         default: false
 
-# The `hpc` VM runners from runners-infra-hpc, in the atos-citester image from
-# ci-container-images. No user is passed: the image's ssh config defaults to citester.
+# The `hpc` VM runners from runners-infra-hpc, in the atos-<user> images from
+# ci-container-images. No user is passed: each image's ssh config defaults to its own.
 jobs:
   # On the host, so it runs even where the container jobs cannot start.
   resources:
@@ -33,29 +33,44 @@ jobs:
           command -v docker podman || echo "no docker or podman"
 
   ssh:
-    name: ssh to HPC (${{ matrix.site }})
-    strategy: &sites
+    name: ssh to HPC as ${{ matrix.identity.user }} (${{ matrix.site }})
+    strategy:
       fail-fast: false
       matrix:
-        site: ${{ fromJSON(inputs.all-sites && '["hpc-batch","ac-batch"]' || '["hpc-batch"]') }}
+        site: &sites ${{ fromJSON(inputs.all-sites && '["hpc-batch","ac-batch"]' || '["hpc-batch"]') }}
+        identity:
+          - {user: citester, secret: CITESTER}
+          - {user: deployer, secret: DEPLOYER}
+    runs-on: hpc
+    container:
+      image: eccr.ecmwf.int/private-ci-images-atos-${{ matrix.identity.user }}/ubuntu24.04-hpc-runner:latest
+      credentials:
+        username: ${{ secrets[format('ECCR_PULL_ATOS_{0}_NAME', matrix.identity.secret)] }}
+        password: ${{ secrets[format('ECCR_PULL_ATOS_{0}_TOKEN', matrix.identity.secret)] }}
+    steps:
+      - name: SSH to HPC
+        shell: bash
+        env:
+          SITE: ${{ matrix.site }}
+          EXPECTED_USER: ${{ matrix.identity.user }}
+        run: |
+          set -euo pipefail
+          user=$(ssh -o BatchMode=yes -o ConnectTimeout=20 "${SITE}" whoami)
+          echo "connected to ${SITE} as ${user}"
+          test "${user}" = "${EXPECTED_USER}"
+
+  hpc-roundtrip:
+    name: transfer round-trip (${{ matrix.site }})
+    strategy: &citester-sites
+      fail-fast: false
+      matrix:
+        site: *sites
     runs-on: hpc
     container: &citester
       image: eccr.ecmwf.int/private-ci-images-atos-citester/ubuntu24.04-hpc-runner:latest
       credentials:
         username: ${{ secrets.ECCR_PULL_ATOS_CITESTER_NAME }}
         password: ${{ secrets.ECCR_PULL_ATOS_CITESTER_TOKEN }}
-    steps:
-      - name: SSH to HPC
-        shell: bash
-        run: |
-          set -euo pipefail
-          ssh -o BatchMode=yes -o ConnectTimeout=20 "${{ matrix.site }}" 'echo "connected to HPC as $(whoami)"'
-
-  hpc-roundtrip:
-    name: transfer round-trip (${{ matrix.site }})
-    strategy: *sites
-    runs-on: hpc
-    container: *citester
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -113,7 +128,7 @@ jobs:
 
   hpc-submit:
     name: submit a SLURM job (${{ matrix.site }})
-    strategy: *sites
+    strategy: *citester-sites
     runs-on: hpc
     container: *citester
     steps:
