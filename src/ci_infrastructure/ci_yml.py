@@ -29,6 +29,7 @@ from .generate_downstream_ci import (
     _reader_mint_step,
     _rebuild_job,
     _render_doc,
+    container_credentials,
     upstream_repos,
 )
 from .manifest import FROM_DEPENDENCIES_RE, VISIBILITY_PUBLIC
@@ -183,10 +184,7 @@ def _kind_job(m: Manifest, kind: str, *, repos: Sequence[str], waits: Mapping[st
 
     container: dict[str, Any] = {"image": "${{ matrix.container || '' }}"}
     if mk.container_credentials:
-        container["credentials"] = {
-            "username": "${{ secrets.ECCR_PULL_ROBOT_NAME }}",
-            "password": "${{ secrets.ECCR_PULL_ROBOT_TOKEN }}",
-        }
+        container["credentials"] = container_credentials(mk.container_credentials)
     # `build` runs the tests too, unless a `test` kind does.
     title = "build+test" if kind == "build" and "test" not in ci_kinds(m) else kind
     return {

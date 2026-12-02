@@ -12,7 +12,8 @@ while dependencies, artifact names and publishing work as for any other kind.
 How it works
 ------------
 
-The job itself runs on a small runner group, ``hpc-submit`` (see :doc:`../reference/runners`).
+The job itself runs on the runner group ``hpc`` (see :doc:`../reference/runners`),
+in the ``atos-citester`` image, whose ssh configuration connects as the ``citester`` user.
 This runner downloads the dependencies from the artifact store, ships them together with the source to the HPC,
 and submits the build script through `troika <https://github.com/ecmwf/troika>`__.
 Once the job has finished, it copies the install tree back and uploads it to the artifact store.
@@ -28,7 +29,7 @@ The manifest
    [matrix.build-hpc]
    execution = "hpc-atos"
    triggers = ["upstream-change", "rebuild-request"]
-   container-credentials = true
+   container-credentials = "ECCR_PULL_ATOS_CITESTER"
 
    [matrix.build-hpc.defaults]
    job-script = "./.ci/hpc/build.sh.j2"
@@ -36,8 +37,8 @@ The manifest
    cxx-compiler = "g++-8"
    fortran-compiler = "gfortran-8"
    build-type = "RelWithDebInfo"
-   runs-on = "hpc-submit"
-   container = "eccr.ecmwf.int/private-ci-images/ubuntu24.04-internal-tools:latest"
+   runs-on = "hpc"
+   container = "eccr.ecmwf.int/private-ci-images-atos-citester/ubuntu24.04-hpc-runner:latest"
    site = "hpc-batch"
    modules = ["load prgenv/gnu", "unload gcc", "load gcc/old", "load cmake", "load ninja"]
    c-compiler-binary = "gcc"
@@ -51,6 +52,9 @@ The manifest
    [[matrix.build-hpc.include]]
    options = "eckit-geo"
 
+``container-credentials`` names the pair of secrets the image is pulled with,
+here ``ECCR_PULL_ATOS_CITESTER_NAME`` and ``ECCR_PULL_ATOS_CITESTER_TOKEN``;
+``true`` stands for ``ECCR_PULL_ROBOT_NAME`` and ``ECCR_PULL_ROBOT_TOKEN``.
 ``job-script`` points to the build script, and every field of a leg is passed to it.
 It is a leg field, so a leg may bring its own build script.
 A build on the HPC usually needs control over the exact modules, the job's resources and the like,
@@ -84,15 +88,15 @@ The above manifest would then require two hand-written shell scripts and look li
    [matrix.build-hpc]
    execution = "hpc-atos"
    triggers = ["upstream-change", "rebuild-request"]
-   container-credentials = true
+   container-credentials = "ECCR_PULL_ATOS_CITESTER"
 
    [matrix.build-hpc.defaults]
    platform = "hpc-atos-gnu"
    cxx-compiler = "g++-8"
    fortran-compiler = "gfortran-8"
    build-type = "RelWithDebInfo"
-   runs-on = "hpc-submit"
-   container = "eccr.ecmwf.int/private-ci-images/ubuntu24.04-internal-tools:latest"
+   runs-on = "hpc"
+   container = "eccr.ecmwf.int/private-ci-images-atos-citester/ubuntu24.04-hpc-runner:latest"
    site = "hpc-batch"
 
    [[matrix.build-hpc.include]]

@@ -18,6 +18,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictInt,
     ValidationError,
     ValidationInfo,
@@ -518,11 +519,12 @@ class MatrixKindTable(_Table):
         "`[package]`, or every `[packages]` entry when `[package]` is `meta`. With `publishes = false`, the "
         "packages it builds and tests against their deps without publishing them.",
     )
-    container_credentials: bool = Field(
-        strict=True,
+    container_credentials: StrictBool | str = Field(
         default=False,
         alias="container-credentials",
-        description="Pull the leg's `container` with registry credentials.",
+        description="Pull the leg's `container` with registry credentials: `true` for the "
+        '`ECCR_PULL_ROBOT_NAME`/`_TOKEN` secrets, or the prefix of another pair, e.g. `"ECCR_PULL_ATOS_CITESTER"` '
+        "for `ECCR_PULL_ATOS_CITESTER_NAME`/`_TOKEN`.",
     )
     ci: bool = Field(
         strict=True,
@@ -565,6 +567,15 @@ class MatrixKindTable(_Table):
                 f"(letters, digits, hyphen, underscore); got {v!r}"
             )
         return stripped
+
+    @field_validator("container_credentials")
+    @classmethod
+    def _credentials_prefix(cls, v: bool | str) -> bool | str:
+        if isinstance(v, str) and not re.fullmatch(r"[A-Z][A-Z0-9_]*", v):
+            raise ValueError(
+                f"container-credentials must be true, false or a secret prefix like ECCR_PULL_ROBOT; got {v!r}"
+            )
+        return v
 
 
 class GeneratedTable(_Table):

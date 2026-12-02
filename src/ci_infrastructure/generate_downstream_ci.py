@@ -235,7 +235,7 @@ class MatrixKind:
     legs: Sequence[dict[str, Any]]  # after reuse-matrix resolution
     execution: Execution
     publishes: bool
-    container_credentials: bool
+    container_credentials: bool | str
     artifact_prefix: str | None = None
     # The prefixes this kind publishes; empty when it publishes nothing.
     packages: tuple[str, ...] = ()
@@ -985,6 +985,12 @@ def _job_script_step(m: Manifest, mk: MatrixKind) -> Step:
     }
 
 
+def container_credentials(value: bool | str) -> dict[str, str]:
+    """The registry credentials of `container-credentials`: `true` or a secret-pair prefix."""
+    prefix = "ECCR_PULL_ROBOT" if value is True else value
+    return {"username": f"${{{{ secrets.{prefix}_NAME }}}}", "password": f"${{{{ secrets.{prefix}_TOKEN }}}}"}
+
+
 def _hpc_build_step(mk: MatrixKind) -> Step:
     """Submit the leg's recipe to the cluster; the action also publishes."""
     with_block: dict[str, str] = {
@@ -995,7 +1001,6 @@ def _hpc_build_step(mk: MatrixKind) -> Step:
         "cmake-prefix-path": "${{ steps.deps.outputs.cmake-prefix-path }}",
         "work-dir": "${{ vars.HPC_CI_WORK_DIR }}",
         "remote-work-dir": "${{ vars.HPC_CI_REMOTE_WORK_DIR }}",
-        "troika-user": "${{ secrets.HPC_CI_SSH_USER }}",
     }
     if not mk.publishes:
         with_block["publish"] = "false"
@@ -1192,10 +1197,7 @@ def _kind_job(m: Manifest, kind: str, cross: Sequence[JobRef], repos: Sequence[s
     # An empty image runs on the host. HPC legs need it too: the ssh identity lives in the image.
     container: dict[str, Any] = {"image": "${{ matrix.container || '' }}"}
     if mk.container_credentials:
-        container["credentials"] = {
-            "username": "${{ secrets.ECCR_PULL_ROBOT_NAME }}",
-            "password": "${{ secrets.ECCR_PULL_ROBOT_TOKEN }}",
-        }
+        container["credentials"] = container_credentials(mk.container_credentials)
     job["container"] = container
     job["strategy"] = {
         "fail-fast": False,
