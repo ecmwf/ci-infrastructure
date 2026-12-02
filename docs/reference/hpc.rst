@@ -12,7 +12,7 @@ The flow of a job
 
 ::
 
-   hpc-submit runner
+   hpc runner
      resolve -> fetch deps (S3) -> submit -> ship source, deps, marker -> wait -> fetch install -> publish
                                      |                                     ^
                                      v  troika                             | Finished: SUCCESS/FAILURE
@@ -225,7 +225,8 @@ Cluster configuration
 - ``vars.HPC_CI_REMOTE_WORK_DIR`` is the base directory on the cluster, recommended ``$SCRATCH/github-ci``.
   It is expanded on the cluster, in a login shell, and must yield an absolute path.
 - ``vars.HPC_CI_WORK_DIR`` is a scratch directory on the runner, by default ``$RUNNER_TEMP``.
-- ``secrets.HPC_CI_SSH_USER`` optionally sets the user on the cluster.
+- ``secrets.HPC_CI_SSH_USER`` optionally sets the user on the cluster for the HPC actions;
+  the generated HPC jobs leave it to the image's ssh configuration.
 
 On ECMWF's Atos, staging and install go to ``$SCRATCH``, shared Lustre with a 30-day purge,
 and the build to ``$TMPDIR``, the node-local SSD, whose size ``ssdtmp`` requests.

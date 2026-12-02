@@ -29,13 +29,13 @@ The following runner groups for the CI exist on the self-hosted Kubernetes clust
      - 4 / 16
      - 8 / 32 GiB
      - 50 GiB
-   * - ``hpc-submit``
+   * - ``hpc``
      - —
      - —
      - 50 GiB
 
-The HPC is reached through the runner group ``hpc-submit``.
-These runners are small and cheap and are not meant for heavy lifting.
+The HPC is reached through the runner group ``hpc``, virtual machines at ECMWF.
+They are not meant for heavy lifting.
 They ship sources and dependencies to the HPC and submit the job to the queue.
 Afterwards they copy the artifacts back and store it in S3.
 See :doc:`../configuring/hpc`.

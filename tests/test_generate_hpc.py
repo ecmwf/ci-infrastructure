@@ -50,7 +50,6 @@ def hpc_yaml(tmp_path: Path) -> str:
         "site: ${{ matrix.site }}",
         "actions/fetch-deps@main",
         "cmake-prefix-path: ${{ steps.deps.outputs.cmake-prefix-path }}",
-        "troika-user: ${{ secrets.HPC_CI_SSH_USER }}",
         "stage-only: 'true'",
         "runs-on: ${{ matrix['runs-on'] }}",
         "image: ${{ matrix.container || '' }}",
@@ -129,6 +128,22 @@ def test_container_credentials_are_opt_in(tmp_path: Path) -> None:
     assert "credentials:" in yaml
     assert "username: ${{ secrets.ECCR_PULL_ROBOT_NAME }}" in yaml
     assert "password: ${{ secrets.ECCR_PULL_ROBOT_TOKEN }}" in yaml
+
+
+def test_container_credentials_name_a_secret_pair(tmp_path: Path) -> None:
+    yaml = render_single(
+        tmp_path,
+        _HPC_MANIFEST.replace(
+            'execution = "hpc-atos"', 'execution = "hpc-atos"\ncontainer-credentials = "ECCR_PULL_ATOS_CITESTER"'
+        ),
+        EXECUTION_HPC_ATOS,
+    )
+    assert "username: ${{ secrets.ECCR_PULL_ATOS_CITESTER_NAME }}" in yaml
+    assert "password: ${{ secrets.ECCR_PULL_ATOS_CITESTER_TOKEN }}" in yaml
+
+
+def test_hpc_job_leaves_the_user_to_the_image(hpc_yaml: str) -> None:
+    assert "troika-user" not in hpc_yaml
 
 
 def test_legs_differing_only_by_site_collide(tmp_path: Path) -> None:

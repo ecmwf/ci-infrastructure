@@ -197,11 +197,12 @@ and a new Python is added upstream first.
    [matrix.test-hpc]
    execution = "hpc-atos"
    publishes = false
+   container-credentials = "ECCR_PULL_ATOS_CITESTER"
 
    [[matrix.test-hpc.include]]
    job-script = "./.ci/test.sh.j2"
-   runs-on = "hpc-submit"
-   container = "eccr.ecmwf.int/private-ci-images/ubuntu24.04-internal-tools"
+   runs-on = "hpc"
+   container = "eccr.ecmwf.int/private-ci-images-atos-citester/ubuntu24.04-hpc-runner:latest"
    site = "hpc-batch"
    platform = "hpc-atos"
    modules = ["load uv"]
