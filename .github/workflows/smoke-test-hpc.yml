@@ -5,8 +5,6 @@
 name: Smoke test HPC
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       full-matrix:
