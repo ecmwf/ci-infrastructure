@@ -34,6 +34,7 @@ RUN dnf -y install \
     openssl-devel \
     zlib-devel \
     libuuid-devel \
+    openjpeg2-devel \
     libcurl-devel \
     ncurses-devel \
     gh \

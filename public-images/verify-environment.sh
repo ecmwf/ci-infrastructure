@@ -192,12 +192,15 @@ done
 # Debian and Ubuntu install it under the multiarch directory.
 compgen -G "/usr/include/curl/curl.h" >/dev/null || compgen -G "/usr/include/*/curl/curl.h" >/dev/null \
   || fail "curl/curl.h is missing; every base lists libcurl's development package"
+# Versioned directory: openjpeg-2.N.
+compgen -G "/usr/include/openjpeg-2.*/openjpeg.h" >/dev/null \
+  || fail "openjpeg.h is missing; every base lists OpenJPEG's development package"
 missing=""
 for tool in git gh curl wget cmake ninja make bison flex jq unzip bzip2 zstd sudo gpg cmp diff ps; do
   command -v "$tool" >/dev/null || missing="$missing $tool"
 done
 [ -z "$missing" ] || fail "missing from PATH:$missing; every base lists the package providing each"
-echo "uniform: zlib, ncurses, OpenSSL, libuuid and libcurl headers, git, gh, curl, wget, cmake, ninja, make, bison, flex, jq, unzip, bzip2, zstd, sudo, gpg, diffutils, procps"
+echo "uniform: zlib, ncurses, OpenSSL, libuuid, libcurl, and OpenJPEG headers, git, gh, curl, wget, cmake, ninja, make, bison, flex, jq, unzip, bzip2, zstd, sudo, gpg, diffutils, procps"
 
 if [ "$mode" = image ]; then
   # gfortran-N Depends on gcc-N, so a GNU toolchain can arrive as another package's

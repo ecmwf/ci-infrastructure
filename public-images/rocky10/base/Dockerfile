@@ -35,6 +35,7 @@ RUN dnf -y install dnf-plugins-core \
     openssl-devel \
     zlib-devel \
     libuuid-devel \
+    openjpeg2-devel \
     libcurl-devel \
  && dnf clean all && rm -rf /var/cache/dnf
 

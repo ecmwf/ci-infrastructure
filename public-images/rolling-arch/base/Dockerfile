@@ -38,6 +38,7 @@ RUN pacman -Syu --noconfirm --disable-sandbox \
     openssl \
     zlib \
     util-linux-libs \
+    openjpeg2 \
     ncurses \
     github-cli \
  && pacman -Scc --noconfirm
