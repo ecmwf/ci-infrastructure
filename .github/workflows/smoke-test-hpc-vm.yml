@@ -5,8 +5,6 @@
 name: Smoke test HPC (VM runners)
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       all-sites:
