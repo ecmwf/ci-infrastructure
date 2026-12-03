@@ -32,7 +32,7 @@ from .generate_downstream_ci import (
     container_credentials,
     upstream_repos,
 )
-from .manifest import FROM_DEPENDENCIES_RE, VISIBILITY_PUBLIC
+from .manifest import FROM_DEPENDENCIES_RE
 
 CI_YML: Final = "ci.yml"
 APPROVAL: Final = "ci-approval"
@@ -45,9 +45,6 @@ _HPC_RUNS: Final = f"needs.{HPC_GATE}.outputs.run == 'true'"
 _FIXED_JOBS: Final = frozenset({APPROVAL, PRE_COMMIT, RESOLVE, HPC_GATE, RESULT, HPC_RESULT, REBUILD_JOB_ID})
 _ACTIONS: Final = "ecmwf/ci-infrastructure/actions"
 _DAY: Final = 24 * 60
-# A private repo's long waits run on its own runners, not on billed GitHub-hosted minutes.
-_PRIVATE_WAIT_RUNNER: Final = "arc-runner-normal"
-_PRIVATE_WAIT_IMAGE: Final = "eccr.ecmwf.int/public-ci-images/ubuntu24.04-base:latest"
 
 # A fork's own pull_request run does nothing; ci-fork.yml runs this file for it once approved.
 _NOT_A_FORKS_OWN_RUN: Final = (
@@ -269,9 +266,6 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
                 "if": _HPC_RUNS,
                 "runs-on": PACKAGE_RUNNER,
             }
-            if m.visibility != VISIBILITY_PUBLIC:
-                wait["runs-on"] = _PRIVATE_WAIT_RUNNER
-                wait["container"] = {"image": _PRIVATE_WAIT_IMAGE}
             wait["steps"] = [
                 _reader_mint_step(repos),
                 _wait_step([k], f"${{{{ needs.{RESOLVE}.outputs.matrices }}}}"),
