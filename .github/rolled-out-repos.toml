@@ -30,7 +30,6 @@ title = "Regenerate downstream-CI workflows"
 [repos.mars-adsm]
 [repos.mars-server-bundle]
 [repos.mars-client-cpp]
-[repos.mars-client]
 
 [repos.odc]
 labels = ["downstream-ci-not-needed"]
