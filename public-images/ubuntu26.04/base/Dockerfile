@@ -39,6 +39,7 @@ RUN apt-get update && apt-get install -y --allow-remove-essential \
     libssl-dev \
     zlib1g-dev \
     uuid-dev \
+    libopenjp2-7-dev \
     libcurl4-openssl-dev \
     libncurses-dev \
     build-essential- \

@@ -45,6 +45,7 @@ RUN apt-get update && apt-get install -y \
     libffi-dev \
     liblzma-dev \
     uuid-dev \
+    libopenjp2-7-dev \
     libgdbm-dev \
  && rm -rf /var/lib/apt/lists/*
 
