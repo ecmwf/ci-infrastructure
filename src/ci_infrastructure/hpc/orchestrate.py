@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Submit / wait / cancel a SLURM build job via troika (as a library); used by ``build-on-hpc``.
+"""Submit / wait / cancel a SLURM job via troika (as a library); used by ``build-on-hpc`` and ``run-on-hpc``.
 
 ``submit-wait`` is idempotent: a cache hit skips, an active job with the same
 name is reattached, otherwise a fresh job is submitted. The output sentinel,
@@ -28,6 +28,7 @@ from types import FrameType
 from typing import Any, Final, Literal, NamedTuple
 
 import click
+import yaml
 
 from .. import s3_store
 from .._errors import CIError
@@ -392,7 +393,8 @@ def stop_local_submitters(artifact_name: str, *, proc_root: Path = Path("/proc")
             argv = cmdline.read_bytes().split(b"\0")
         except OSError:
             continue
-        if b"submit-wait" in argv and artifact_name.encode() in argv and int(cmdline.parent.name) != os.getpid():
+        submitter = b"submit-wait" in argv or b"run" in argv
+        if submitter and artifact_name.encode() in argv and int(cmdline.parent.name) != os.getpid():
             pids.append(int(cmdline.parent.name))
     for pid in pids:
         print(f"cancel: stopping submit-wait (pid {pid})")
@@ -481,6 +483,39 @@ def _stop_stream(proc: Any) -> None:
     except Exception:  # noqa: BLE001 - a streamer that cannot be stopped must not fail the build
         pass
     sys.stdout.flush()
+
+
+def follow_job(site: SlurmSiteLike, *, script_path: Path, output: str, jid: int) -> Verdict:
+    """Stream the job's output until its verdict; a SIGTERM or SIGINT cancels the job."""
+    _install_cancel_handler(site, script_path, output, jid)
+    print(f"submit-wait: --- live job output ({output}) ---")
+    streamer = _stream_job_output(site._connection, output, jid)
+    try:
+        verdict = wait_for_job(
+            sentinel_waiter=_remote_sentinel_waiter(site._connection, output, jid),
+            state_getter=lambda: site._get_state(jid, strict=False),
+            on_tick=_StatusReporter(site._connection, jid),
+            tick_interval=_STATUS_INTERVAL,
+        )
+    finally:
+        _stop_stream(streamer)
+    print("submit-wait: --- end live job output ---")
+    # Without a sentinel the streamer may not have shown everything.
+    if verdict in ("VANISHED", "TIMEOUT"):
+        _echo_remote_output(site._connection, output)
+    return verdict
+
+
+def job_failed(conn: Any, *, jid: int, name: str, output: str, verdict: Verdict, what: str) -> CIError:
+    failure = f"the {what} reported a failure"
+    if verdict == "FAILURE" and (stage := last_stage(conn, output)):
+        failure += f" in stage '{stage}'"
+    detail = {
+        "FAILURE": failure,
+        "VANISHED": "the job left the scheduler without reporting success (killed / cancelled / node failure)",
+        "TIMEOUT": "the wait timed out",
+    }.get(verdict, verdict)
+    return CIError(f"HPC job {jid} for '{name}' did not succeed: {detail}. Job output: {output}")
 
 
 def _site_options(command: Callable[..., Any]) -> Callable[..., Any]:
@@ -728,25 +763,8 @@ def submit_wait(
         # The submitting runner may have died before shipping.
         ship_for(run_id)
 
-    _install_cancel_handler(site, script_path, paths.output, jid)
-
     print(f"submit-wait: {action} job {jid} for '{artifact_name}' on site '{site_name}'. Waiting for completion...")
-    print(f"submit-wait: --- live job output ({paths.output}) ---")
-    streamer = _stream_job_output(site._connection, paths.output, jid)
-    try:
-        verdict = wait_for_job(
-            sentinel_waiter=_remote_sentinel_waiter(site._connection, paths.output, jid),
-            state_getter=lambda: site._get_state(jid, strict=False),
-            on_tick=_StatusReporter(site._connection, jid),
-            tick_interval=_STATUS_INTERVAL,
-        )
-    finally:
-        _stop_stream(streamer)
-    print("submit-wait: --- end live job output ---")
-
-    # Without a sentinel the streamer may not have shown everything.
-    if verdict in ("VANISHED", "TIMEOUT"):
-        _echo_remote_output(site._connection, paths.output)
+    verdict = follow_job(site, script_path=script_path, output=paths.output, jid=jid)
 
     # A timed-out wait leaves the job running.
     if ships_source and verdict != "TIMEOUT":
@@ -766,15 +784,79 @@ def submit_wait(
         write_outputs({"install-path": local_install_path, "cache-hit": "false", "batch": batch})
         return
 
-    failure = "the build reported a failure"
-    if verdict == "FAILURE" and (stage := last_stage(site._connection, paths.output)):
-        failure += f" in stage '{stage}'"
-    detail = {
-        "FAILURE": failure,
-        "VANISHED": "the job left the scheduler without reporting success (killed / cancelled / node failure)",
-        "TIMEOUT": "the wait timed out",
-    }[verdict]
-    raise CIError(f"HPC job {jid} for '{artifact_name}' did not succeed: {detail}. Job output: {paths.output}")
+    raise job_failed(site._connection, jid=jid, name=artifact_name, output=paths.output, verdict=verdict, what="build")
+
+
+@main.command("run", help="Submit (or reattach to) a job rendered from a Jinja2 template and wait for it.")
+@_site_options
+@click.option("--name", "name", required=True, help="Unique per run and attempt; names the SLURM job")
+@click.option(
+    "--remote-work-dir",
+    "remote_work_dir",
+    required=True,
+    help="Cluster dir for the job output and the submit lock. May name cluster variables (e.g. '$SCRATCH/github-ci').",
+)
+@click.option("--template", "template", envvar="CI_HPC_TEMPLATE", required=True, help="Job body, a Jinja2 template")
+@click.option(
+    "--template-data", "template_data", envvar="CI_HPC_TEMPLATE_DATA", default="", help="YAML mapping to render it with"
+)
+@click.option(
+    "--sbatch-options", "sbatch_options", envvar="CI_HPC_SBATCH_OPTIONS", default="", help="#SBATCH lines, one per line"
+)
+@click.option("--job-dir", "job_dir", default="", help="Where the job starts on the compute node (default: $TMPDIR)")
+@click.option("--dryrun", is_flag=True, default=False, help="Render and print the job script; submit nothing")
+def run(
+    site_name: str,
+    troika_config: str | None,
+    troika_user: str | None,
+    name: str,
+    remote_work_dir: str,
+    template: str,
+    template_data: str,
+    sbatch_options: str,
+    job_dir: str,
+    dryrun: bool,
+) -> None:
+    if not _SAFE_RUN_ID.fullmatch(name):
+        raise CIError(f"--name {name!r} is not a safe path segment (expected {_SAFE_RUN_ID.pattern})")
+    data = yaml.safe_load(template_data) if template_data.strip() else {}
+    if not isinstance(data, dict):
+        raise CIError(f"--template-data must be a YAML mapping, got {type(data).__name__}")
+    try:
+        recipe = jobscript.render_generic_job(
+            template=template, template_data=data, sbatch_options=sbatch_options, job_dir=job_dir
+        )
+    except jobscript.JobTemplateError as exc:
+        raise CIError(str(exc)) from exc
+
+    site = load_site(site_name, config_path=troika_config, user=troika_user)
+    if not dryrun:
+        ensure_batch_site(site, site_name)
+    paths = RemotePaths.derive(_resolve_reported("run", site._connection, remote_work_dir), name)
+    job_name = jobscript.job_name_for(name)
+    rendered = jobscript.render_job_script(repo_script=recipe, output_path=paths.output, job_name=job_name)
+    print(f"::group::Job script submitted for {name}")
+    print(rendered)
+    print("::endgroup::")
+    script_path = Path(os.environ.get("RUNNER_TEMP") or ".") / f"job-{name}.sh"
+    write_job_script(script_path, rendered)
+
+    with transfer.remote_lock(
+        site._connection, lock_dir=paths.lock, run_id=name, what="submit", subject=name, dryrun=dryrun
+    ):
+        jid, action = submit_or_reattach(
+            site=site, script_path=script_path, user=troika_user, output=paths.output, job_name=job_name, dryrun=dryrun
+        )
+    if dryrun:
+        print(f"run: dry run complete; rendered {script_path} (no job submitted).")
+        return
+
+    print(f"run: {action} job {jid} for '{name}' on site '{site_name}'. Waiting for completion...")
+    verdict = follow_job(site, script_path=script_path, output=paths.output, jid=jid)
+    if verdict == "SUCCESS":
+        print(f"run: job {jid} finished successfully.")
+        return
+    raise job_failed(site._connection, jid=jid, name=name, output=paths.output, verdict=verdict, what="job")
 
 
 @main.command("cancel", help="Cancel the active job for an artifact (used on workflow cancellation).")
