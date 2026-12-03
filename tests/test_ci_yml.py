@@ -203,6 +203,24 @@ def test_hpc_kinds_wait_behind_the_hpc_gate(tmp_path: Path) -> None:
     assert table["with"]["own-source"] == "" and "if" not in table
 
 
+@pytest.mark.parametrize("visibility", ["public", "private"])
+def test_hpc_waits_run_on_github_hosted_runners(tmp_path: Path, visibility: str) -> None:
+    hpc = """
+    [matrix.build-hpc]
+    execution = "hpc-atos"
+    defaults.job-script = "./.ci/hpc/build.sh.j2"
+    [[matrix.build-hpc.include]]
+    runs-on = "hpc"
+    site = "hpc-batch"
+    platform = "linux"
+    """
+    write_repo(tmp_path, "a", _package("a", 'ci-schedule = "7 0 * * *"') + _BUILD)
+    b = _package("b", deps=("a",)).replace('visibility = "public"', f'visibility = "{visibility}"')
+    write_repo(tmp_path, "b", b + _BUILD + hpc)
+    wait = _doc(tmp_path, "b", {m.repo: m for m in parse_all(tmp_path)})["jobs"]["wait-build-hpc"]
+    assert wait["runs-on"] == "ubuntu-latest" and "container" not in wait
+
+
 def test_the_package_keys_shape_the_workflow(tmp_path: Path) -> None:
     extra = """ci-schedule = false
     ci-pre-commit = false
