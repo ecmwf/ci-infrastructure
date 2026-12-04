@@ -52,6 +52,24 @@ _NOT_A_FORKS_OWN_RUN: Final = (
 )
 
 
+def artifact_env() -> dict[str, str]:
+    """The artifact store and its waits, for every job of the workflow."""
+    return {
+        "ARTIFACT_POLL_INTERVAL": "${{ vars.ARTIFACT_POLL_INTERVAL || '60' }}",
+        "ARTIFACT_WAIT_TIMEOUT": "${{ vars.ARTIFACT_WAIT_TIMEOUT || '1800' }}",
+        **{
+            k: f"${{{{ secrets.{k} }}}}"
+            for k in (
+                "ARTIFACT_S3_ENDPOINT",
+                "ARTIFACT_S3_BUCKET",
+                "SCCACHE_BUCKET",
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+            )
+        },
+    }
+
+
 def ci_kinds(m: Manifest) -> list[str]:
     return [k for k, mk in m.matrices.items() if mk.in_ci]
 
@@ -312,20 +330,7 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
     if (cron := ci_cron(m, by_repo)) is not None:
         on["schedule"] = [{"cron": cron}]
 
-    env = {
-        "ARTIFACT_POLL_INTERVAL": "${{ vars.ARTIFACT_POLL_INTERVAL || '60' }}",
-        "ARTIFACT_WAIT_TIMEOUT": "${{ vars.ARTIFACT_WAIT_TIMEOUT || '1800' }}",
-        **{
-            k: f"${{{{ secrets.{k} }}}}"
-            for k in (
-                "ARTIFACT_S3_ENDPOINT",
-                "ARTIFACT_S3_BUCKET",
-                "SCCACHE_BUCKET",
-                "AWS_ACCESS_KEY_ID",
-                "AWS_SECRET_ACCESS_KEY",
-            )
-        },
-    }
+    env = artifact_env()
     doc = {
         "name": "CI",
         "on": on,

@@ -38,11 +38,11 @@ def _looks_like_sha(ref: str) -> bool:
     return bool(_SHA_RE.fullmatch(ref))
 
 
-def _row_from_dep(dep: Mapping[str, Any]) -> Row:
+def _row_from_dep(dep: Mapping[str, Any], release_tags: Mapping[str, str] | None = None) -> Row:
     name = str(dep.get("name", ""))
     repo = str(dep.get("repo", ""))
     sha = str(dep.get("sha", ""))
-    ref = str(dep.get("ref", ""))
+    ref = str((release_tags or {}).get(repo) or dep.get("ref", ""))
 
     short_sha = sha[:8] if sha else ""
     return Row(
@@ -128,7 +128,8 @@ def parse_resolved(resolved_json: str) -> Mapping[str, Any]:
 def _table(resolved: Mapping[str, Any], own_repo: str, own_source: str, title: str) -> str:
     rows: list[Row] = [_row_from_dep(own_row_from_resolved(resolved, own_repo, own_source))]
     # deps are upstream-first; list them nearest-first below the OWN row.
-    rows += [_row_from_dep(dep) for dep in reversed(resolved["deps"]) if isinstance(dep, dict)]
+    tags = resolved.get("release-tags") or {}
+    rows += [_row_from_dep(dep, tags) for dep in reversed(resolved["deps"]) if isinstance(dep, dict)]
     show_source = any(row.get("source") for row in rows)
     return f"## {title}\n\n{_md_table(rows, show_source)}\n"
 
