@@ -165,13 +165,14 @@ def test_check_store_names_the_missing_artifacts(monkeypatch: pytest.MonkeyPatch
     [
         ({}, None),
         ({"conclusion": "failure"}, "concluded"),
-        ({"head_branch": "feature/x"}, "default branch"),
+        ({"head_branch": "feature/x"}, "the branch this deployment runs on"),
+        ({"head_repository": {"full_name": "fork/a"}}, "built a branch of"),
         ({"event": "pull_request"}, "started by"),
         ({"path": ".github/workflows/other.yml"}, "is a run of"),
         ({"repository": {"full_name": "fork/a"}}, "belongs to"),
     ],
 )
-def test_only_a_green_default_branch_ci_run_is_deployed(change: dict[str, Any], problem: str | None) -> None:
+def test_only_a_green_ci_run_of_this_branch_is_deployed(change: dict[str, Any], problem: str | None) -> None:
     run = {
         "path": ".github/workflows/ci.yml",
         "repository": {"full_name": "org/a"},
@@ -180,7 +181,7 @@ def test_only_a_green_default_branch_ci_run_is_deployed(change: dict[str, Any], 
         "conclusion": "success",
         **change,
     }
-    problems = deploy.check_run(run, repo="org/a", default_branch="develop")
+    problems = deploy.check_run(run, repo="org/a", branch="develop")
     assert (problem is None and not problems) or (problem is not None and problem in " ".join(problems))
 
 

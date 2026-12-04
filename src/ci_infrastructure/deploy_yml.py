@@ -4,9 +4,10 @@
 
 """The generated `deploy-hpc.yml`: copy the artifacts a green CI run tested to the cluster.
 
-Dispatched by hand on the default branch. `plan` re-resolves the `[deploy]` legs with the pins
-that run recorded, so it gets the same artifacts; `deploy` pushes them as the deploy identity,
-whose pull secret only the `hpc-deploy` environment holds. Nothing removes the directory.
+Dispatched by hand on any branch. `plan` re-resolves the `[deploy]` legs with the pins that run
+recorded, so it gets the same artifacts; `deploy` pushes them as the deploy identity, whose pull
+secret only the `hpc-deploy` environment holds, so its branch policy decides who may
+deploy. Nothing removes the directory.
 """
 
 from __future__ import annotations
@@ -52,7 +53,7 @@ echo "pins=${pins# }" >> "$GITHUB_OUTPUT"
 _SELECT_RUN_SCRIPT: Final = """\
 set -euo pipefail
 "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.deploy select-run \\
-  --repo "$GITHUB_REPOSITORY" --default-branch "$DEFAULT_BRANCH" --ref-name "$GITHUB_REF_NAME" --run-id "$RUN_ID_INPUT"
+  --repo "$GITHUB_REPOSITORY" --branch "$GITHUB_REF_NAME" --run-id "$RUN_ID_INPUT"
 """
 
 _RECORD_SCRIPT: Final = """\
@@ -79,7 +80,6 @@ def render_deploy_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str 
             "id": "run",
             "env": {
                 "GH_TOKEN": "${{ steps.mint.outputs.token }}",
-                "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
                 "RUN_ID_INPUT": "${{ inputs.run-id }}",
             },
             "run": _BlockScalar(_SELECT_RUN_SCRIPT),
@@ -101,7 +101,6 @@ def render_deploy_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str 
                 "matrix": d.kind,
                 "token": "${{ steps.mint.outputs.token }}",
                 "pin": "${{ steps.pins.outputs.pins }}",
-                "current-branch": "${{ github.event.repository.default_branch }}",
             },
         },
         {

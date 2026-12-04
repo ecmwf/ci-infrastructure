@@ -23,7 +23,7 @@ from ._errors import CIError
 from ._github_api import gh_api_rest, leg_matches, select_token, write_outputs
 
 CI_WORKFLOW_PATH: Final = ".github/workflows/ci.yml"
-# Events whose CI runs no code under test: a pull request's run is never deployed.
+# A pull request's run tested a merge commit, not the branch head, so it is never deployed.
 DEPLOYABLE_EVENTS: Final = ("push", "schedule", "workflow_dispatch")
 _SLUG_UNSAFE_RE: Final = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -147,15 +147,17 @@ def plan(
     write_outputs({"legs": json.dumps(planned, separators=(",", ":"))})
 
 
-def check_run(run: Mapping[str, Any], *, repo: str, default_branch: str) -> list[str]:
+def check_run(run: Mapping[str, Any], *, repo: str, branch: str) -> list[str]:
     """Why `run` may not be deployed; empty when it may."""
     problems = []
     if run.get("path") != CI_WORKFLOW_PATH:
         problems.append(f"is a run of {run.get('path')!r}, not {CI_WORKFLOW_PATH}")
     if (run.get("repository") or {}).get("full_name") != repo:
         problems.append(f"belongs to {(run.get('repository') or {}).get('full_name')!r}, not {repo}")
-    if run.get("head_branch") != default_branch:
-        problems.append(f"built {run.get('head_branch')!r}, not the default branch {default_branch!r}")
+    if (run.get("head_repository") or {}).get("full_name", repo) != repo:
+        problems.append(f"built a branch of {run['head_repository'].get('full_name')!r}, not of {repo}")
+    if run.get("head_branch") != branch:
+        problems.append(f"built {run.get('head_branch')!r}, not {branch!r}, the branch this deployment runs on")
     if run.get("event") not in DEPLOYABLE_EVENTS:
         problems.append(f"was started by {run.get('event')!r}, not one of {', '.join(DEPLOYABLE_EVENTS)}")
     if run.get("conclusion") != "success":
@@ -163,28 +165,25 @@ def check_run(run: Mapping[str, Any], *, repo: str, default_branch: str) -> list
     return problems
 
 
-@main.command("select-run", help="Pick, or check, the green CI run of the default branch to deploy.")
+@main.command("select-run", help="Pick, or check, the green CI run of this branch to deploy.")
 @click.option("--repo", required=True, help="owner/name of this repository.")
-@click.option("--default-branch", "default_branch", required=True)
-@click.option("--ref-name", "ref_name", required=True, help="The branch this deployment was started on.")
-@click.option("--run-id", "run_id", default="", help="Empty: the latest green push or scheduled run.")
-def select_run(repo: str, default_branch: str, ref_name: str, run_id: str) -> None:
-    if ref_name != default_branch:
-        raise CIError(f"deploy from the default branch {default_branch!r}, not {ref_name!r}")
+@click.option("--branch", required=True, help="The branch this deployment was started on.")
+@click.option("--run-id", "run_id", default="", help="Empty: the latest green push, scheduled, or dispatched run.")
+def select_run(repo: str, branch: str, run_id: str) -> None:
     token = select_token()
     if not run_id:
         runs = gh_api_rest(
-            f"repos/{repo}/actions/workflows/ci.yml/runs?branch={default_branch}&status=success&per_page=30", token
+            f"repos/{repo}/actions/workflows/ci.yml/runs?branch={branch}&status=success&per_page=30", token
         )
         listed = runs.get("workflow_runs", []) if isinstance(runs, dict) else []
-        candidates = [r for r in listed if r.get("event") in ("push", "schedule")]
+        candidates = [r for r in listed if r.get("event") in DEPLOYABLE_EVENTS]
         if not candidates:
-            raise CIError(f"no successful push or scheduled CI run on {default_branch!r} to deploy")
+            raise CIError(f"no successful {', '.join(DEPLOYABLE_EVENTS)} CI run on {branch!r} to deploy")
         run_id = str(candidates[0]["id"])
     run = gh_api_rest(f"repos/{repo}/actions/runs/{run_id}", token)
     if not isinstance(run, dict):
         raise CIError(f"cannot read run {run_id} of {repo}")
-    if problems := check_run(run, repo=repo, default_branch=default_branch):
+    if problems := check_run(run, repo=repo, branch=branch):
         raise CIError(f"run {run_id} cannot be deployed: it " + "; it ".join(problems))
     print(f"Deploying CI run {run_id} ({run.get('html_url')}) of {run['head_sha']}.")
     write_outputs({"run-id": run_id, "head-sha": run["head_sha"]})
