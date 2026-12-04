@@ -16,6 +16,7 @@ from typing import Any, Final
 
 from ._github_api import EXECUTION_HPC_ATOS
 from .generate_downstream_ci import (
+    DEPLOY_TARGETS,
     PACKAGE_RUNNER,
     REBUILD_JOB_ID,
     SLIM_RUNNER,
@@ -41,10 +42,16 @@ RESOLVE: Final = "resolve"
 HPC_GATE: Final = "hpc-gate"
 RESULT: Final = "ci-result"
 HPC_RESULT: Final = "collect-result-hpc"
-DEPLOY_DRY_RUN: Final = "deploy-dry-run"
+
+
+def deploy_dry_run(target: str) -> str:
+    return f"deploy-dry-run-{target}"
+
+
 _HPC_RUNS: Final = f"needs.{HPC_GATE}.outputs.run == 'true'"
 _FIXED_JOBS: Final = frozenset(
-    {APPROVAL, PRE_COMMIT, RESOLVE, HPC_GATE, RESULT, HPC_RESULT, REBUILD_JOB_ID, DEPLOY_DRY_RUN}
+    {APPROVAL, PRE_COMMIT, RESOLVE, HPC_GATE, RESULT, HPC_RESULT, REBUILD_JOB_ID}
+    | {deploy_dry_run(t) for t in DEPLOY_TARGETS}
 )
 _ACTIONS: Final = "ecmwf/ci-infrastructure/actions"
 _DAY: Final = 24 * 60
@@ -296,23 +303,28 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
     for k in kinds:
         jobs[k] = _kind_job(m, k, repos=repos, waits=waits)
 
-    dry_run: list[str] = []
-    if m.deploy is not None:
-        if m.deploy.kind not in hpc_kinds:
-            raise SchemaError(f"{m.path}: [deploy].kind = {m.deploy.kind!r} must be an HPC kind of ci.yml")
-        dry_run = [DEPLOY_DRY_RUN]
-        # No checkout: plans from this run's resolution what deploy-hpc.yml would push, and checks the store.
-        jobs[DEPLOY_DRY_RUN] = {
-            "name": "deploy dry run",
-            "needs": [APPROVAL, RESOLVE, HPC_GATE, m.deploy.kind],
-            "if": _HPC_RUNS,
+    # No checkout: plans from this run's resolution what deploy-<target>.yml would deploy, and checks the store.
+    hpc_dry_runs: list[str] = []
+    runner_dry_runs: list[str] = []
+    for target, d in m.deploy.items():
+        on_hpc = d.kind in hpc_kinds
+        if d.kind not in kinds:
+            raise SchemaError(f"{m.path}: [deploy.{target}].kind = {d.kind!r} must be a kind of ci.yml")
+        if target == "atos" and not on_hpc:
+            raise SchemaError(f"{m.path}: [deploy.atos].kind = {d.kind!r} must be an HPC kind of ci.yml")
+        job_id = deploy_dry_run(target)
+        (hpc_dry_runs if on_hpc else runner_dry_runs).append(job_id)
+        jobs[job_id] = {
+            "name": f"deploy dry run ({target})",
+            "needs": [APPROVAL, RESOLVE, *([HPC_GATE] if on_hpc else []), d.kind],
+            **({"if": _HPC_RUNS} if on_hpc else {}),
             "runs-on": PACKAGE_RUNNER,
             "steps": [
                 {
                     "uses": f"{_ACTIONS}/deploy-plan@main",
                     "with": {
                         "matrices": f"${{{{ needs.{RESOLVE}.outputs.matrices }}}}",
-                        "config": m.deploy.config_json(),
+                        "config": d.config_json(),
                         "check-store": "true",
                         "dry-run": "true",
                     },
@@ -324,7 +336,7 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
         jobs[HPC_RESULT] = {
             "name": "collect HPC results",
             "if": f"always() && needs['{HPC_GATE}'].outputs.run == 'true'",
-            "needs": [APPROVAL, HPC_GATE, *waits.values(), *hpc_kinds, *dry_run],
+            "needs": [APPROVAL, HPC_GATE, *waits.values(), *hpc_kinds, *hpc_dry_runs],
             "runs-on": SLIM_RUNNER,
             "permissions": {"statuses": "write"},
             "steps": [
@@ -338,7 +350,7 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
     jobs[RESULT] = {
         "name": "collect results",
         "if": "always()",
-        "needs": [*result_needs, RESOLVE, *runner_kinds],
+        "needs": [*result_needs, RESOLVE, *runner_kinds, *runner_dry_runs],
         "runs-on": SLIM_RUNNER,
         "permissions": {"statuses": "write"},
         "steps": [{"uses": f"{_ACTIONS}/ci-result@main", "with": {"needs": "${{ toJSON(needs) }}"}}],

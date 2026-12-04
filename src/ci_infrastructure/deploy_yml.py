@@ -2,12 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The generated `deploy-hpc.yml`: copy the artifacts a green CI run tested to the cluster.
+"""The generated `deploy-<target>.yml`: deploy the artifacts a green CI run tested.
 
 Dispatched by hand on any branch or tag; a tag deploys the green run of its commit. `plan`
-re-resolves the `[deploy]` legs with the pins that run recorded, so it gets the same artifacts;
-`deploy` pushes them as the deploy identity, whose pull secret only the `hpc-deploy` environment
-holds, so its branch and tag policy decides who may deploy. Nothing removes the directory.
+re-resolves the `[deploy.<target>]` legs with the pins that run recorded, so it gets the same
+artifacts. `deploy` runs in the target's environment, whose branch and tag policy decides who may
+deploy: `atos` pushes to the cluster as the deploy identity, whose pull secret only `hpc-deploy`
+holds, and nothing removes the directory; `artifact` uploads the trees as an Actions artifact.
 """
 
 from __future__ import annotations
@@ -27,9 +28,10 @@ from .generate_downstream_ci import (
     upstream_repos,
 )
 
-DEPLOY_ENVIRONMENT: Final = "hpc-deploy"
+DEPLOY_ENVIRONMENTS: Final = {"atos": "hpc-deploy", "artifact": "deploy-artifact"}
 DEPLOY_CREDENTIALS: Final = "ECCR_PULL_ATOS_DEPLOYER"
 DEPLOY_RUNNER: Final = "hpc"
+_UPLOAD_ARTIFACT: Final = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a"  # v7
 _ACTIONS: Final = "ecmwf/ci-infrastructure/actions"
 
 # All of the run's pins, this repo's included: the plan resolves exactly what that run built.
@@ -66,12 +68,17 @@ set -euo pipefail
 echo "Deployed to \\`${SITE}:${REMOTE_DIR}\\`; it stays there for inspection." >> "$GITHUB_STEP_SUMMARY"
 """
 
+_ARTIFACT_SUMMARY_SCRIPT: Final = """\
+set -euo pipefail
+echo "Uploaded as [\\`${ARTIFACT}\\`](${ARTIFACT_URL}), kept ${RETENTION_DAYS} days." >> "$GITHUB_STEP_SUMMARY"
+"""
 
-def render_deploy_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str | None:
-    """`deploy-hpc.yml`; None without `[deploy]`."""
-    if m.deploy is None:
+
+def render_deploy_workflow(m: Manifest, by_repo: Mapping[str, Manifest], target: str) -> str | None:
+    """`deploy-<target>.yml`; None without `[deploy.<target>]`."""
+    d = m.deploy.get(target)
+    if d is None:
         return None
-    d = m.deploy
     plan_steps: list[Step] = [
         _reader_mint_step(upstream_repos(m, by_repo)),
         {"uses": f"{_ACTIONS}/_ensure-python-ci-infrastructure@main"},
@@ -128,24 +135,60 @@ def render_deploy_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str 
             "env": {"RECORD": "${{ toJSON(matrix.record) }}"},
             "run": _BlockScalar(_RECORD_SCRIPT),
         },
-        {
-            "name": "Push to the cluster",
-            "id": "push",
-            "uses": f"{_ACTIONS}/push-hpc-tree@main",
-            "with": {
-                "site": "${{ matrix.site }}",
-                "local-dir": "${{ runner.temp }}/install",
-                "remote-dir": "${{ matrix['remote-dir'] }}",
-            },
-        },
-        {
-            "name": "Summary",
-            "env": {"SITE": "${{ matrix.site }}", "REMOTE_DIR": "${{ steps.push.outputs.remote-dir }}"},
-            "run": _BlockScalar(_SUMMARY_SCRIPT),
-        },
     ]
+    deploy_job: dict[str, Any] = {
+        "name": "deploy (${{ matrix['job-name'] }})",
+        "needs": "plan",
+        "environment": DEPLOY_ENVIRONMENTS[target],
+        "strategy": {"fail-fast": False, "matrix": {"include": "${{ fromJSON(needs.plan.outputs.legs) }}"}},
+    }
+    if target == "atos":
+        deploy_job["runs-on"] = DEPLOY_RUNNER
+        deploy_job["container"] = {"image": d.container, "credentials": container_credentials(DEPLOY_CREDENTIALS)}
+        deploy_steps += [
+            {
+                "name": "Push to the cluster",
+                "id": "push",
+                "uses": f"{_ACTIONS}/push-hpc-tree@main",
+                "with": {
+                    "site": "${{ matrix.site }}",
+                    "local-dir": "${{ runner.temp }}/install",
+                    "remote-dir": "${{ matrix['remote-dir'] }}",
+                },
+            },
+            {
+                "name": "Summary",
+                "env": {"SITE": "${{ matrix.site }}", "REMOTE_DIR": "${{ steps.push.outputs.remote-dir }}"},
+                "run": _BlockScalar(_SUMMARY_SCRIPT),
+            },
+        ]
+    else:
+        deploy_job["runs-on"] = PACKAGE_RUNNER
+        deploy_steps += [
+            {
+                "name": "Upload",
+                "id": "upload",
+                "uses": _UPLOAD_ARTIFACT,
+                "with": {
+                    "name": "${{ matrix.artifact }}",
+                    "path": "${{ runner.temp }}/install",
+                    "retention-days": d.retention_days,
+                    "if-no-files-found": "error",
+                },
+            },
+            {
+                "name": "Summary",
+                "env": {
+                    "ARTIFACT": "${{ matrix.artifact }}",
+                    "ARTIFACT_URL": "${{ steps.upload.outputs.artifact-url }}",
+                    "RETENTION_DAYS": str(d.retention_days),
+                },
+                "run": _BlockScalar(_ARTIFACT_SUMMARY_SCRIPT),
+            },
+        ]
+    deploy_job["steps"] = deploy_steps
     doc: dict[str, Any] = {
-        "name": "Deploy to HPC",
+        "name": {"atos": "Deploy to HPC", "artifact": "Deploy as an artifact"}[target],
         "on": {
             "workflow_dispatch": {
                 "inputs": {
@@ -159,7 +202,7 @@ def render_deploy_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str 
             }
         },
         "permissions": {"contents": "read", "actions": "read"},
-        "concurrency": {"group": "deploy-hpc", "cancel-in-progress": False},
+        "concurrency": {"group": f"deploy-{target}", "cancel-in-progress": False},
         "env": artifact_env(),
         "jobs": {
             "plan": {
@@ -171,15 +214,7 @@ def render_deploy_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str 
                 },
                 "steps": plan_steps,
             },
-            "deploy": {
-                "name": "deploy (${{ matrix['job-name'] }})",
-                "needs": "plan",
-                "environment": DEPLOY_ENVIRONMENT,
-                "runs-on": DEPLOY_RUNNER,
-                "container": {"image": d.container, "credentials": container_credentials(DEPLOY_CREDENTIALS)},
-                "strategy": {"fail-fast": False, "matrix": {"include": "${{ fromJSON(needs.plan.outputs.legs) }}"}},
-                "steps": deploy_steps,
-            },
+            "deploy": deploy_job,
         },
     }
     return _render_doc(m, doc)

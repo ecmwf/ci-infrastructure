@@ -632,13 +632,28 @@ class DownstreamTable(_Table):
         return "" if self.run_default == "require-decision" else str(self.run_default)
 
 
-class DeployTable(_Table):
-    """`[deploy]`: legs whose tested artifacts `deploy-hpc.yml` copies to the cluster."""
+class _DeployTargetTable(_Table):
+    """What every `[deploy.<target>]` shares: the legs whose tested artifacts are deployed."""
 
-    kind: str = Field(default="build-hpc", description="The `hpc-atos` kind whose legs are deployed.")
+    kind: str
     legs: tuple[dict[str, tuple[str, ...]], ...] = Field(
         description="Selectors, each a table of leg field to accepted value(s); each must match exactly one leg."
     )
+
+    @field_validator("legs", mode="before")
+    @classmethod
+    def _selectors(cls, v: Any) -> Any:
+        if not isinstance(v, (list, tuple)) or not v:
+            raise ValueError(
+                f'must be a non-empty list of selector tables, e.g. [{{ cxx-compiler = "icpx" }}]; got {v!r}'
+            )
+        return tuple(_check_predicate(x, f"legs[{i}]") for i, x in enumerate(v))
+
+
+class AtosDeployTable(_DeployTargetTable):
+    """`[deploy.atos]`: legs whose tested artifacts `deploy-atos.yml` copies to the cluster."""
+
+    kind: str = Field(default="build-hpc", description="The `hpc-atos` kind whose legs are deployed.")
     remote_dir: str = Field(
         default="$SCRATCH/ci-deploy",
         alias="remote-dir",
@@ -651,21 +666,33 @@ class DeployTable(_Table):
         description="Image of the deploy job; its ssh config names the HPC user.",
     )
 
-    @field_validator("legs", mode="before")
-    @classmethod
-    def _selectors(cls, v: Any) -> Any:
-        if not isinstance(v, (list, tuple)) or not v:
-            raise ValueError(
-                f'must be a non-empty list of selector tables, e.g. [{{ cxx-compiler = "icpx" }}]; got {v!r}'
-            )
-        return tuple(_check_predicate(x, f"legs[{i}]") for i, x in enumerate(v))
-
     @field_validator("remote_dir")
     @classmethod
     def _remote_dir_nonempty(cls, v: str) -> str:
         if not v.strip():
             raise ValueError("remote-dir must be a non-empty path")
         return v.strip()
+
+
+class ArtifactDeployTable(_DeployTargetTable):
+    """`[deploy.artifact]`: legs whose tested artifacts `deploy-artifact.yml` uploads as one Actions artifact each."""
+
+    kind: str = Field(default="build", description="The kind whose legs are deployed.")
+    retention_days: int = Field(
+        default=7, alias="retention-days", ge=1, le=90, description="Days GitHub keeps the uploaded artifact."
+    )
+
+
+class DeployTables(_Table):
+    """`[deploy]`: one table per target, each generating `deploy-<target>.yml`."""
+
+    atos: AtosDeployTable | None = Field(default=None, description="Copy the trees to the Atos HPC.")
+    artifact: ArtifactDeployTable | None = Field(
+        default=None, description="Upload the trees as a downloadable Actions artifact."
+    )
+
+    def targets(self) -> dict[str, _DeployTargetTable]:
+        return {name: t for name, t in (("atos", self.atos), ("artifact", self.artifact)) if t is not None}
 
 
 class ManifestFile(_Table):
@@ -678,7 +705,7 @@ class ManifestFile(_Table):
     downstream: DownstreamTable | None = None
     generated: GeneratedTable | None = None
     matrix: dict[str, MatrixKindTable] = Field(default_factory=dict)
-    deploy: DeployTable | None = None
+    deploy: DeployTables | None = None
 
     def published_by(self, kind: str) -> tuple[str, ...]:
         """The prefixes `kind` publishes; empty for a kind that publishes nothing."""
@@ -800,22 +827,24 @@ class ManifestFile(_Table):
 
     @model_validator(mode="after")
     def _deploy_legs_exist(self) -> ManifestFile:
-        d = self.deploy
-        if d is None:
+        if self.deploy is None:
             return self
-        body = self.matrix.get(d.kind)
-        if body is None:
-            raise ValueError(f"[deploy].kind = {d.kind!r} names no [matrix.<kind>]; kinds are {sorted(self.matrix)}")
-        if body.execution != EXECUTION_HPC_ATOS:
-            raise ValueError(f'[deploy].kind = {d.kind!r} must be an execution = "{EXECUTION_HPC_ATOS}" kind')
-        legs = self.legs(d.kind)
-        for i, selector in enumerate(d.legs):
-            hits = [leg for leg in legs if leg_matches(leg, selector)]
-            if len(hits) != 1:
+        for target, d in self.deploy.targets().items():
+            body = self.matrix.get(d.kind)
+            if body is None:
                 raise ValueError(
-                    f"[deploy].legs[{i}] = {dict(selector)} matches {len(hits)} legs of [matrix.{d.kind}]; "
-                    "each selector must match exactly one, add fields to tell them apart"
+                    f"[deploy.{target}].kind = {d.kind!r} names no [matrix.<kind>]; kinds are {sorted(self.matrix)}"
                 )
+            if target == "atos" and body.execution != EXECUTION_HPC_ATOS:
+                raise ValueError(f'[deploy.atos].kind = {d.kind!r} must be an execution = "{EXECUTION_HPC_ATOS}" kind')
+            legs = self.legs(d.kind)
+            for i, selector in enumerate(d.legs):
+                hits = [leg for leg in legs if leg_matches(leg, selector)]
+                if len(hits) != 1:
+                    raise ValueError(
+                        f"[deploy.{target}].legs[{i}] = {dict(selector)} matches {len(hits)} legs of "
+                        f"[matrix.{d.kind}]; each selector must match exactly one, add fields to tell them apart"
+                    )
         return self
 
     @model_validator(mode="after")

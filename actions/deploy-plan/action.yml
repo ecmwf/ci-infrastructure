@@ -2,19 +2,20 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-name: Plan an HPC deployment
+name: Plan a deployment
 description: >
-  From a run's resolved matrices, list per [deploy] leg the artifacts to fetch
-  (its deps, and what the kind publishes) and the cluster directory they go to.
-  Writes the plan to the step summary; optionally checks every artifact is in the
-  S3 store (`ARTIFACT_S3_*`, `AWS_*` in the job env).
+  From a run's resolved matrices, list per leg of a [deploy.<target>] table the
+  artifacts to fetch (its deps, and what the kind publishes), a deploy.json record
+  of the whole closure, and the target's destination. Writes the plan to the step
+  summary; optionally checks every artifact is in the S3 store (`ARTIFACT_S3_*`,
+  `AWS_*` in the job env).
 
 inputs:
   matrices:
     description: "resolve-deps' json output: the resolved matrices of the run."
     required: true
   config:
-    description: 'The [deploy] table as JSON, as the generator writes it.'
+    description: 'The [deploy.<target>] table as JSON, as the generator writes it.'
     required: true
   repo:
     description: 'owner/name of the deployed repository.'
@@ -39,7 +40,7 @@ inputs:
 
 outputs:
   legs:
-    description: 'JSON list, one object per leg: job-name, slug, site, remote-dir, deps, and record.'
+    description: 'JSON list, one object per leg: job-name, slug, deps, record, and the destination (site and remote-dir, or artifact).'
     value: ${{ steps.plan.outputs.legs }}
 
 runs:

@@ -11,7 +11,9 @@ from pydantic import BaseModel, ValidationError
 
 from ci_infrastructure._github_api import ManifestSchemaError
 from ci_infrastructure.manifest import (
-    DeployTable,
+    ArtifactDeployTable,
+    AtosDeployTable,
+    DeployTables,
     DepTable,
     DownstreamTable,
     GeneratedTable,
@@ -28,7 +30,17 @@ _DEP: dict[str, Any] = {"repo": "o/b", "package": "b", "ref": "main", "compiler-
 
 @pytest.mark.parametrize(
     "table",
-    [PackageTable, DepTable, TriggerDownstreamTable, MatrixKindTable, GeneratedTable, DownstreamTable, DeployTable],
+    [
+        PackageTable,
+        DepTable,
+        TriggerDownstreamTable,
+        MatrixKindTable,
+        GeneratedTable,
+        DownstreamTable,
+        AtosDeployTable,
+        ArtifactDeployTable,
+        DeployTables,
+    ],
 )
 def test_every_key_is_described(table: type[BaseModel]) -> None:
     """The manifest reference is generated from these descriptions."""

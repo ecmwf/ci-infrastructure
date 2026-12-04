@@ -2,10 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Plan a deployment of the `[deploy]` legs: the artifacts a green CI run tested, and where they go.
+"""Plan a deployment of the `[deploy.<target>]` legs: the artifacts a green CI run tested, and where they go.
 
 `select-run` picks and checks that run; `plan` turns its resolved matrix into one entry per leg,
-each a fetch-deps list plus the cluster directory it is pushed to.
+each a fetch-deps list, a `deploy.json` record of the whole closure, and the target's destination.
 """
 
 from __future__ import annotations
@@ -36,7 +36,9 @@ def slug(job_name: str) -> str:
     return out
 
 
-def _own_entries(resolved: Mapping[str, Any], packages: Sequence[str], repo: str) -> list[dict[str, Any]]:
+def _own_entries(
+    resolved: Mapping[str, Any], packages: Sequence[str], repo: str, kind: str, container: str
+) -> list[dict[str, Any]]:
     """The kind's own published packages, in the shape of `_resolved.deps`."""
     out = []
     for prefix in packages:
@@ -53,14 +55,45 @@ def _own_entries(resolved: Mapping[str, Any], packages: Sequence[str], repo: str
                 "cached": True,
                 "source": "artifact",
                 "install-path": pkg["install-path"],
+                "platform": resolved.get("own-platform", ""),
+                "compiler": resolved.get("own-compiler", ""),
+                "build-type": resolved.get("own-build-type", ""),
+                "python-version": resolved.get("own-python", ""),
+                "option": resolved.get("own-option", ""),
+                "producer-kind": kind,
+                "container": container,
             }
         )
     return out
 
 
+# What deploy.json keeps of each package: enough to build the closure again from source.
+_RECORD_FIELDS: Final = (
+    "name",
+    "repo",
+    "sha",
+    "tag",
+    "artifact-name",
+    "install-path",
+    "producer-kind",
+    "platform",
+    "compiler",
+    "build-type",
+    "python-version",
+    "option",
+    "container",
+)
+
+
+def _record_entry(d: Mapping[str, Any]) -> dict[str, str]:
+    # `tag` stays empty until the resolver picks upstream tags.
+    return {k: str(d.get(k) or "") for k in _RECORD_FIELDS}
+
+
 def plan_legs(
     matrices: Mapping[str, Any], config: Mapping[str, Any], *, repo: str, run_id: str, head_sha: str
 ) -> list[dict[str, Any]]:
+    target = config.get("target", "atos")
     kind = config["kind"]
     legs = (matrices.get(kind) or {}).get("include")
     if not legs:
@@ -69,36 +102,41 @@ def plan_legs(
     for selector in config["legs"]:
         hits = [leg for leg in legs if leg_matches({k: v for k, v in leg.items() if k != "_resolved"}, selector)]
         if len(hits) != 1:
-            raise CIError(f"[deploy] selector {selector} matches {len(hits)} resolved legs of {kind!r}, not one")
+            raise CIError(
+                f"[deploy.{target}] selector {selector} matches {len(hits)} resolved legs of {kind!r}, not one"
+            )
         leg = hits[0]
         resolved = leg["_resolved"]
         if resolved.get("error"):
             raise CIError(f"leg {resolved.get('job-name')!r} did not resolve: {resolved['error']}")
-        site = config.get("site") or leg.get("site")
-        if not site:
-            raise CIError(f"leg {resolved['job-name']!r} names no site; set [deploy].site")
+        container = str(leg.get("container") or "")
+        # Upstream first, the own packages last: the order a build from source takes.
         deps = [{**d, "cached": True} for d in resolved["deps"]]
-        deps += _own_entries(resolved, config.get("packages") or (), repo)
+        deps += _own_entries(resolved, config.get("packages") or (), repo, kind, container)
         leg_slug = slug(resolved["job-name"])
-        planned.append(
-            {
+        entry: dict[str, Any] = {
+            "job-name": resolved["job-name"],
+            "slug": leg_slug,
+            "deps": deps,
+            "record": {
+                "repo": repo,
+                "run-id": run_id,
+                "head-sha": head_sha,
                 "job-name": resolved["job-name"],
-                "slug": leg_slug,
-                "site": site,
-                "remote-dir": f"{config['remote-dir'].rstrip('/')}/{repo.split('/')[-1]}/{run_id}/{leg_slug}",
-                "deps": deps,
-                "record": {
-                    "repo": repo,
-                    "run-id": run_id,
-                    "head-sha": head_sha,
-                    "job-name": resolved["job-name"],
-                    "artifacts": [
-                        {"name": d["name"], "repo": d["repo"], "sha": d["sha"], "artifact-name": d["artifact-name"]}
-                        for d in deps
-                    ],
-                },
-            }
-        )
+                "kind": kind,
+                "container": container,
+                "artifacts": [_record_entry(d) for d in deps],
+            },
+        }
+        if target == "atos":
+            site = config.get("site") or leg.get("site")
+            if not site:
+                raise CIError(f"leg {resolved['job-name']!r} names no site; set [deploy.atos].site")
+            entry["site"] = site
+            entry["remote-dir"] = f"{config['remote-dir'].rstrip('/')}/{repo.split('/')[-1]}/{run_id}/{leg_slug}"
+        else:
+            entry["artifact"] = f"deploy-{repo.split('/')[-1]}-{run_id}-{leg_slug}"
+        planned.append(entry)
     return planned
 
 
@@ -110,7 +148,12 @@ def missing_artifacts(planned: Sequence[Mapping[str, Any]]) -> list[str]:
 def summary(planned: Sequence[Mapping[str, Any]], *, dry_run: bool) -> str:
     lines = ["## Deploy plan" + (" (dry run)" if dry_run else ""), ""]
     for leg in planned:
-        lines += [f"### {leg['job-name']}", "", f"Site `{leg['site']}`, directory `{leg['remote-dir']}`", ""]
+        where = (
+            f"Site `{leg['site']}`, directory `{leg['remote-dir']}`"
+            if "site" in leg
+            else f"Artifact `{leg['artifact']}`"
+        )
+        lines += [f"### {leg['job-name']}", "", where, ""]
         lines += ["| Package | Repo | Commit | Artifact |", "|---|---|---|---|"]
         lines += [f"| {d['name']} | {d['repo']} | `{d['sha'][:8]}` | `{d['artifact-name']}` |" for d in leg["deps"]]
         lines.append("")
@@ -124,14 +167,14 @@ def _write_summary(text: str) -> None:
             fh.write(text + "\n")
 
 
-@click.group(help="Plan a deployment of the [deploy] legs to the cluster.")
+@click.group(help="Plan a deployment of the [deploy.<target>] legs.")
 def main() -> None:
     pass
 
 
-@main.command("plan", help="One entry per [deploy] leg: the artifacts to fetch and the cluster directory.")
+@main.command("plan", help="One entry per deployed leg: the artifacts to fetch, the record, and the destination.")
 @click.option("--matrices", required=True, help="resolve-deps' `json` output.")
-@click.option("--config", "config_json", required=True, help="The [deploy] table as JSON, from the generator.")
+@click.option("--config", "config_json", required=True, help="The [deploy.<target>] table as JSON, from the generator.")
 @click.option("--repo", required=True, help="owner/name of this repository.")
 @click.option("--run-id", "run_id", required=True, help="The CI run whose artifacts are deployed.")
 @click.option("--head-sha", "head_sha", required=True, help="The commit that run built.")
