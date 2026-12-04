@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 import yaml
+from click.testing import CliRunner
 from conftest import parse_all, write_repo
 
 from ci_infrastructure import deploy, s3_store
@@ -229,3 +230,44 @@ def test_the_deploy_workflow_is_dispatched_and_pushes_as_the_deployer(tmp_path: 
 
 def test_the_deploy_workflow_is_a_generated_file() -> None:
     assert DEPLOY_WORKFLOW in GENERATED_WORKFLOWS
+
+
+def test_check_run_of_a_tag_wants_its_commit_on_any_branch() -> None:
+    run = {
+        "path": ".github/workflows/ci.yml",
+        "repository": {"full_name": "org/a"},
+        "head_branch": "master",
+        "head_sha": "b" * 40,
+        "event": "push",
+        "conclusion": "success",
+    }
+    assert deploy.check_run(run, repo="org/a", sha="b" * 40) == []
+    assert "the commit of the tag" in " ".join(deploy.check_run(run, repo="org/a", sha="c" * 40))
+
+
+def test_select_run_on_a_tag_takes_the_green_run_of_its_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    sha = "b" * 40
+    run = {
+        "id": 7,
+        "path": ".github/workflows/ci.yml",
+        "repository": {"full_name": "org/a"},
+        "head_branch": "master",
+        "head_sha": sha,
+        "event": "push",
+        "conclusion": "success",
+    }
+    calls: list[str] = []
+
+    def api(path: str, token: str | None) -> Any:
+        calls.append(path)
+        return {"workflow_runs": [{**run, "event": "pull_request", "id": 6}, run]} if "/runs?" in path else run
+
+    monkeypatch.setattr(deploy, "select_token", lambda: None)
+    monkeypatch.setattr(deploy, "resolve_ref_to_sha", lambda repo, ref, token: sha if ref == "tags/1.2.3" else "")
+    monkeypatch.setattr(deploy, "gh_api_rest", api)
+    outputs: dict[str, str] = {}
+    monkeypatch.setattr(deploy, "write_outputs", outputs.update)
+    result = CliRunner().invoke(deploy.main, ["select-run", "--repo", "org/a", "--ref", "1.2.3", "--ref-type", "tag"])
+    assert result.exit_code == 0, result.output
+    assert f"head_sha={sha}" in calls[0]
+    assert outputs == {"run-id": "7", "head-sha": sha}
