@@ -16,6 +16,7 @@
   - pr-label-hpc-ci.yml (with HPC legs only): on run-hpc-ci, re-runs a finished CI's skipped HPC legs;
     sets ci-result/hpc-atos for hpc-ci-not-needed.
   - pr-sync-branch.yml: lists a sync branch's pull requests in each of them.
+  - compat.yml (with `[[deps]].versions` only): builds against upstream release tags, not branches.
 
 Sibling manifests are fetched over the GitHub GraphQL API (GH_TOKEN, or gh's own auth).
 --check compares parsed documents, so hand-added comments never count as drift.
@@ -84,6 +85,7 @@ GENERATED_WORKFLOWS: Final = (
     SYNC_BRANCH_WORKFLOW,
     RETRY_NIGHTLY_WORKFLOW,
     "ci.yml",
+    "compat.yml",
 )
 # Re-runs of a failed scheduled CI run, beyond its first attempt.
 NIGHTLY_RETRIES: Final = 2
@@ -256,6 +258,7 @@ class DepRef:
     package: str
     when: Mapping[str, tuple[str, ...]] | None = None
     unless: Mapping[str, tuple[str, ...]] | None = None
+    versions: str | None = None
 
     def excluded_from(self, lane: Execution) -> bool:
         """Only `execution` is known before a run; anything else might still match."""
@@ -324,7 +327,7 @@ def _build_manifest(path: Path, raw_dict: dict[str, Any]) -> Manifest:
         return PackageRef(
             compiler_inputs=(),
             deps=tuple(
-                DepRef(repo=d.repo, package=p, when=d.when, unless=d.unless)
+                DepRef(repo=d.repo, package=p, when=d.when, unless=d.unless, versions=d.versions)
                 for d in deps
                 if d.repo is not None
                 for p in d.packages
@@ -886,12 +889,12 @@ def _git_read_mint_step(m: Manifest) -> Step:
 REBUILD_JOB_ID: Final = "rebuild-producers"
 
 
-def _rebuild_job(repos: Sequence[str], needs: Sequence[str] = ()) -> dict[str, Any]:
+def _rebuild_job(repos: Sequence[str], needs: Sequence[str] = (), resolve: str = "") -> dict[str, Any]:
     """Starts the producer rebuilds `resolve` planned, with the dispatcher key in a job without a checkout.
 
     With nothing to rebuild it passes at once instead of being skipped, so the jobs after it need no `if:`.
     """
-    plans = f"needs.{_RESOLVE_JOB_ID}.outputs.dispatch-plans"
+    plans = f"needs.{resolve or _RESOLVE_JOB_ID}.outputs.dispatch-plans"
     job: dict[str, Any] = {}
     if needs:
         job["needs"] = list(needs)
@@ -2266,6 +2269,9 @@ def _render_one_repo(
         from .ci_yml import CI_YML, render_ci_workflow
 
         rendered.append((CI_YML, render_ci_workflow(m, by_repo)))
+    from .compat_yml import COMPAT_YML, render_compat_workflow
+
+    rendered.append((COMPAT_YML, render_compat_workflow(m, by_repo)))
     for basename, content in rendered:
         path = wf_dir / basename
         existed = path.exists()

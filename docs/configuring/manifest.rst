@@ -110,6 +110,39 @@ A library the cluster provides as a module, for example, is fetched only on the 
    otherwise :action:`resolve-deps` stops with an error naming both.
    Only the branch has to agree, not its commit, so a push in between is no conflict.
 
+Supported upstream releases
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``versions`` states which releases of an upstream the package works with, as a
+`PEP 440 specifier <https://packaging.python.org/en/latest/specifications/version-specifiers/>`_:
+
+.. code:: toml
+
+   [[deps]]
+   repo = "ecmwf/eckit"
+   package = "eckit"
+   ref = "develop"
+   compiler-inputs = ["cxx-compiler"]
+   versions = ">=1.28,<2"
+
+The normal CI ignores it and keeps building against ``ref``.
+Once any dependency declares ``versions``, the generator also writes ``.github/workflows/compat.yml``,
+which builds the commit under test against upstream release tags instead of branches.
+Its ``highest`` legs run on every push and pull request; its ``lowest`` legs run nightly,
+30 minutes after ``ci.yml``, and by hand.
+Each upstream in the closure gets the highest or lowest release that satisfies every ``versions`` on it,
+read from this manifest and from the manifests at the chosen tags.
+An upstream that nothing constrains takes its newest release, or stays at ``ref`` if it has none.
+If no release satisfies all of them, :action:`resolve-deps` stops and names each constraint and where it comes from.
+A release without an artifact for the leg is rebuilt at its tag, as with ``rebuild-missing``.
+The results are reported as the statuses ``compat/highest`` and ``compat/lowest``;
+no ruleset requires them, and the compat legs publish nothing.
+Only build configurations that do not need another configuration of the same run take part.
+
+A release is a tag that matches the upstream's ``[package].tag-pattern``, by default ``v?{version}``,
+and whose commit has a manifest; ``{version}`` must parse as a PEP 440 version.
+A repository with prefixed tags, such as ``training-0.18.1``, declares ``tag-pattern = "training-{version}"``.
+
 Several packages in one repository
 ----------------------------------
 
