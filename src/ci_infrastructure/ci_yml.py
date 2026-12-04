@@ -209,11 +209,11 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
     # Kinds that wait for their upstream artifacts before taking a build runner.
     waited = [k for k in kinds if has_deps and not _local_needs(m, k)]
 
-    approval: dict[str, Any] = {"runs-on": SLIM_RUNNER, "permissions": {"pull-requests": "write"}}
+    # No permissions of its own: the workflow's `contents: read` covers the gate and check-workflows.
+    approval: dict[str, Any] = {"runs-on": SLIM_RUNNER}
     approval_step: Step = {"uses": f"{_ACTIONS}/require-ci-approval@main"}
     if m.fork_pull_requests:
         approval["if"] = _NOT_A_FORKS_OWN_RUN
-        approval["permissions"]["contents"] = "read"
         approval_step["with"] = {"check-workflows": "true"}
     approval["steps"] = [approval_step]
     jobs: dict[str, Any] = {APPROVAL: approval}
