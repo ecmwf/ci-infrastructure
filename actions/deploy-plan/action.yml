@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 European Centre for Medium-Range Weather Forecasts (ECMWF)
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Plan an HPC deployment
+description: >
+  From a run's resolved matrices, list per [deploy] leg the artifacts to fetch
+  (its deps, and what the kind publishes) and the cluster directory they go to.
+  Writes the plan to the step summary; optionally checks every artifact is in the
+  S3 store (`ARTIFACT_S3_*`, `AWS_*` in the job env).
+
+inputs:
+  matrices:
+    description: "resolve-deps' json output: the resolved matrices of the run."
+    required: true
+  config:
+    description: 'The [deploy] table as JSON, as the generator writes it.'
+    required: true
+  repo:
+    description: 'owner/name of the deployed repository.'
+    required: false
+    default: ${{ github.repository }}
+  run-id:
+    description: 'The CI run whose artifacts are deployed; names the directory.'
+    required: false
+    default: ${{ github.run_id }}
+  head-sha:
+    description: 'The commit that run built; recorded in deploy.json.'
+    required: false
+    default: ${{ github.sha }}
+  check-store:
+    description: '"true" fails when an artifact is missing from the store.'
+    required: false
+    default: 'true'
+  dry-run:
+    description: '"true" labels the summary a dry run; nothing is deployed either way.'
+    required: false
+    default: 'false'
+
+outputs:
+  legs:
+    description: 'JSON list, one object per leg: job-name, slug, site, remote-dir, deps, and record.'
+    value: ${{ steps.plan.outputs.legs }}
+
+runs:
+  using: composite
+  steps:
+    - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
+
+    - name: Plan the deployment
+      id: plan
+      shell: bash
+      env:
+        MATRICES_INPUT: ${{ inputs.matrices }}
+        CONFIG_INPUT: ${{ inputs.config }}
+        REPO_INPUT: ${{ inputs.repo }}
+        RUN_ID_INPUT: ${{ inputs.run-id }}
+        HEAD_SHA_INPUT: ${{ inputs.head-sha }}
+        CHECK_STORE_INPUT: ${{ inputs.check-store }}
+        DRY_RUN_INPUT: ${{ inputs.dry-run }}
+      run: |
+        set -euo pipefail
+        args=(--matrices "$MATRICES_INPUT" --config "$CONFIG_INPUT" --repo "$REPO_INPUT"
+              --run-id "$RUN_ID_INPUT" --head-sha "$HEAD_SHA_INPUT")
+        if [ "$CHECK_STORE_INPUT" = "true" ]; then args+=(--check-store); fi
+        if [ "$DRY_RUN_INPUT" = "true" ]; then args+=(--dry-run); fi
+        "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.deploy plan "${args[@]}"

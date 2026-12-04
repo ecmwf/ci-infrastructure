@@ -41,8 +41,11 @@ RESOLVE: Final = "resolve"
 HPC_GATE: Final = "hpc-gate"
 RESULT: Final = "ci-result"
 HPC_RESULT: Final = "collect-result-hpc"
+DEPLOY_DRY_RUN: Final = "deploy-dry-run"
 _HPC_RUNS: Final = f"needs.{HPC_GATE}.outputs.run == 'true'"
-_FIXED_JOBS: Final = frozenset({APPROVAL, PRE_COMMIT, RESOLVE, HPC_GATE, RESULT, HPC_RESULT, REBUILD_JOB_ID})
+_FIXED_JOBS: Final = frozenset(
+    {APPROVAL, PRE_COMMIT, RESOLVE, HPC_GATE, RESULT, HPC_RESULT, REBUILD_JOB_ID, DEPLOY_DRY_RUN}
+)
 _ACTIONS: Final = "ecmwf/ci-infrastructure/actions"
 _DAY: Final = 24 * 60
 
@@ -50,6 +53,24 @@ _DAY: Final = 24 * 60
 _NOT_A_FORKS_OWN_RUN: Final = (
     "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
 )
+
+
+def artifact_env() -> dict[str, str]:
+    """The artifact store and its waits, for every job of the workflow."""
+    return {
+        "ARTIFACT_POLL_INTERVAL": "${{ vars.ARTIFACT_POLL_INTERVAL || '60' }}",
+        "ARTIFACT_WAIT_TIMEOUT": "${{ vars.ARTIFACT_WAIT_TIMEOUT || '1800' }}",
+        **{
+            k: f"${{{{ secrets.{k} }}}}"
+            for k in (
+                "ARTIFACT_S3_ENDPOINT",
+                "ARTIFACT_S3_BUCKET",
+                "SCCACHE_BUCKET",
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+            )
+        },
+    }
 
 
 def ci_kinds(m: Manifest) -> list[str]:
@@ -275,11 +296,35 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
     for k in kinds:
         jobs[k] = _kind_job(m, k, repos=repos, waits=waits)
 
+    dry_run: list[str] = []
+    if m.deploy is not None:
+        if m.deploy.kind not in hpc_kinds:
+            raise SchemaError(f"{m.path}: [deploy].kind = {m.deploy.kind!r} must be an HPC kind of ci.yml")
+        dry_run = [DEPLOY_DRY_RUN]
+        # No checkout: plans from this run's resolution what deploy-hpc.yml would push, and checks the store.
+        jobs[DEPLOY_DRY_RUN] = {
+            "name": "deploy dry run",
+            "needs": [APPROVAL, RESOLVE, HPC_GATE, m.deploy.kind],
+            "if": _HPC_RUNS,
+            "runs-on": PACKAGE_RUNNER,
+            "steps": [
+                {
+                    "uses": f"{_ACTIONS}/deploy-plan@main",
+                    "with": {
+                        "matrices": f"${{{{ needs.{RESOLVE}.outputs.matrices }}}}",
+                        "config": m.deploy.config_json(),
+                        "check-store": "true",
+                        "dry-run": "true",
+                    },
+                }
+            ],
+        }
+
     if hpc_kinds:
         jobs[HPC_RESULT] = {
             "name": "collect HPC results",
             "if": f"always() && needs['{HPC_GATE}'].outputs.run == 'true'",
-            "needs": [APPROVAL, HPC_GATE, *waits.values(), *hpc_kinds],
+            "needs": [APPROVAL, HPC_GATE, *waits.values(), *hpc_kinds, *dry_run],
             "runs-on": SLIM_RUNNER,
             "permissions": {"statuses": "write"},
             "steps": [
@@ -312,20 +357,6 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
     if (cron := ci_cron(m, by_repo)) is not None:
         on["schedule"] = [{"cron": cron}]
 
-    env = {
-        "ARTIFACT_POLL_INTERVAL": "${{ vars.ARTIFACT_POLL_INTERVAL || '60' }}",
-        "ARTIFACT_WAIT_TIMEOUT": "${{ vars.ARTIFACT_WAIT_TIMEOUT || '1800' }}",
-        **{
-            k: f"${{{{ secrets.{k} }}}}"
-            for k in (
-                "ARTIFACT_S3_ENDPOINT",
-                "ARTIFACT_S3_BUCKET",
-                "SCCACHE_BUCKET",
-                "AWS_ACCESS_KEY_ID",
-                "AWS_SECRET_ACCESS_KEY",
-            )
-        },
-    }
     doc = {
         "name": "CI",
         "on": on,
@@ -334,7 +365,7 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
             "cancel-in-progress": True,
         },
         "permissions": {"contents": "read"},
-        "env": env,
+        "env": artifact_env(),
         "jobs": jobs,
     }
     return _render_doc(m, doc)

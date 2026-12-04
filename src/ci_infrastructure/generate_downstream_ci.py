@@ -72,6 +72,7 @@ LABEL_GATE_WORKFLOW: Final = "pr-label-downstream-ci.yml"
 HPC_LABEL_WORKFLOW: Final = "pr-label-hpc-ci.yml"
 SYNC_BRANCH_WORKFLOW: Final = "pr-sync-branch.yml"
 RETRY_NIGHTLY_WORKFLOW: Final = "retry-nightly.yml"
+DEPLOY_WORKFLOW: Final = "deploy-hpc.yml"
 # Every file _render_one_repo may write or delete; the regenerate bot touches no other.
 GENERATED_WORKFLOWS: Final = (
     FORK_CI_WORKFLOW,
@@ -84,6 +85,7 @@ GENERATED_WORKFLOWS: Final = (
     SYNC_BRANCH_WORKFLOW,
     RETRY_NIGHTLY_WORKFLOW,
     "ci.yml",
+    DEPLOY_WORKFLOW,
 )
 # Re-runs of a failed scheduled CI run, beyond its first attempt.
 NIGHTLY_RETRIES: Final = 2
@@ -245,6 +247,32 @@ class MatrixKind:
 
 
 @dataclass(frozen=True)
+class DeployRef:
+    """`[deploy]`, with what the plan needs to know of its kind."""
+
+    kind: str
+    legs: tuple[Mapping[str, tuple[str, ...]], ...]
+    remote_dir: str
+    site: str | None
+    container: str
+    # What the kind publishes: deployed beside its deps.
+    packages: tuple[str, ...]
+
+    def config_json(self) -> str:
+        """The `config` input of actions/deploy-plan."""
+        return json.dumps(
+            {
+                "kind": self.kind,
+                "legs": [{k: list(v) for k, v in sel.items()} for sel in self.legs],
+                "remote-dir": self.remote_dir,
+                "site": self.site,
+                "packages": list(self.packages),
+            },
+            separators=(",", ":"),
+        )
+
+
+@dataclass(frozen=True)
 class TriggerDownstream:
     repo: str
     ref: str
@@ -297,6 +325,7 @@ class Manifest:
     downstream_default: str = ""
     generated_header: str = ""
     packages: dict[str, PackageRef] = field(default_factory=dict)
+    deploy: DeployRef | None = None
 
 
 def parse_manifest(path: Path) -> Manifest:
@@ -364,6 +393,16 @@ def _build_manifest(path: Path, raw_dict: dict[str, Any]) -> Manifest:
         downstream_default=raw.downstream.default_level if raw.downstream else "",
         generated_header=_normalise_header(raw.generated.header if raw.generated else ""),
         packages=packages,
+        deploy=None
+        if raw.deploy is None
+        else DeployRef(
+            kind=raw.deploy.kind,
+            legs=raw.deploy.legs,
+            remote_dir=raw.deploy.remote_dir,
+            site=raw.deploy.site,
+            container=raw.deploy.container,
+            packages=matrices[raw.deploy.kind].packages,
+        ),
     )
 
 
@@ -2266,6 +2305,9 @@ def _render_one_repo(
         from .ci_yml import CI_YML, render_ci_workflow
 
         rendered.append((CI_YML, render_ci_workflow(m, by_repo)))
+    from .deploy_yml import render_deploy_workflow
+
+    rendered.append((DEPLOY_WORKFLOW, render_deploy_workflow(m, by_repo)))
     for basename, content in rendered:
         path = wf_dir / basename
         existed = path.exists()

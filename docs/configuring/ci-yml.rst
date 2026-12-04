@@ -314,6 +314,7 @@ GitHub then withholds the secret from a run on any other ref, so the hook does n
 The environment must be named literally, not by an expression.
 A repository or organisation secret of the same name would still reach the job from any ref,
 so the key must exist only in the environment.
+The generated ``deploy-hpc.yml`` holds its image pull key this way, in the environment ``hpc-deploy`` (see :doc:`deploy`).
 
 The ``check-ci-credentials`` pre-commit hook checks this, and two more rules:
 a token is minted with ``actions/mint-token``, never with ``actions/create-github-app-token`` itself,
