@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any, Final, Literal, TypeAlias
 
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -52,6 +53,19 @@ CI_YML_GENERATED: Final[CiYml] = "generated"
 FROM_DEPENDENCIES: Final = "from-dependencies"
 FROM_DEPENDENCIES_RE: Final = re.compile(rf"^{FROM_DEPENDENCIES}\+(\d+)$")
 _CRON_FIELD_RE: Final = re.compile(r"^[0-9*,/-]+$")
+DEFAULT_TAG_PATTERN: Final = "v?{version}"
+_VERSION_PLACEHOLDER: Final = "{version}"
+
+
+def tag_regex(pattern: str) -> re.Pattern[str]:
+    """`pattern` with `{version}` as the named group `version`, to fullmatch tag names against."""
+    if pattern.count(_VERSION_PLACEHOLDER) != 1:
+        raise ValueError(f"tag-pattern {pattern!r} must contain {_VERSION_PLACEHOLDER} exactly once")
+    before, after = pattern.split(_VERSION_PLACEHOLDER)
+    try:
+        return re.compile(f"{before}(?P<version>.+?){after}")
+    except re.error as e:
+        raise ValueError(f"tag-pattern {pattern!r} is not a regular expression: {e}") from e
 
 
 def _check_ci_schedule(v: Any) -> str | bool:
@@ -127,6 +141,12 @@ class PackageTable(_Table):
         alias="compiler-inputs",
         description="Leg fields naming the compilers in this package's artifact name, joined in alphabetical "
         "field-name order. `[]` for an uncompiled package.",
+    )
+    tag_pattern: str = Field(
+        default=DEFAULT_TAG_PATTERN,
+        alias="tag-pattern",
+        description="How this repo's release tags name a version: a regular expression in which `{version}` "
+        "stands for a PEP 440 version, e.g. `training-{version}`. Consumers' `versions` choose among these tags.",
     )
     visibility: Visibility = Field(
         description="`public` or `private`. A public repo triggers a private "
@@ -255,6 +275,12 @@ class PackageTable(_Table):
     def _set_env(cls, v: dict[str, str]) -> dict[str, str]:
         return _check_set_env(v)
 
+    @field_validator("tag_pattern")
+    @classmethod
+    def _tag_pattern(cls, v: str) -> str:
+        tag_regex(v)
+        return v
+
     @model_validator(mode="after")
     def _prefix_defaults_to_name(self) -> PackageTable:
         self.prefix = self.prefix or self.name
@@ -274,6 +300,12 @@ class DepTable(_Table):
         default=None,
         description="Branch, tag or 40-char SHA; required with `repo`. A `sync/` or `feature/` branch of the "
         "same name in the upstream overrides it. A package of this repo is built from the same commit.",
+    )
+    versions: str | None = Field(
+        default=None,
+        description="The upstream releases this package works with, as a PEP 440 specifier, e.g. "
+        '`">=2.5,<2.6"` or `"==2.5.1"`. Only the compat legs use it: they build against the upstream\'s '
+        "tags (see `tag-pattern`) instead of `ref`.",
     )
     compiler_inputs: tuple[str, ...] | None = Field(
         default=None,
@@ -348,6 +380,23 @@ class DepTable(_Table):
         if not s:
             raise ValueError('must be a branch, tag or 40-char SHA, e.g. "main"')
         return s
+
+    @field_validator("versions")
+    @classmethod
+    def _versions_specifier(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        try:
+            SpecifierSet(v)
+        except InvalidSpecifier as e:
+            raise ValueError(f'must be a PEP 440 specifier, e.g. ">=2.5,<2.6": {e}') from e
+        return v.strip()
+
+    @model_validator(mode="after")
+    def _versions_need_repo(self) -> DepTable:
+        if self.versions is not None and self.repo is None:
+            raise ValueError("'versions' without 'repo': a package of this repo is built from the same commit")
+        return self
 
     @model_validator(mode="after")
     def _ref_goes_with_repo(self) -> DepTable:

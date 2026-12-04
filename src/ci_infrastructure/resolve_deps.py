@@ -20,6 +20,7 @@ Outputs (to $GITHUB_OUTPUT, or stdout)::
           _resolved.deps                  list of {name, repo, ref, sha, artifact-name,
                                                    source, install-path}
           _resolved.crates                {crate: repo} of the built packages' deps' `crates`
+          _resolved.release-tags          {repo: tag} of the upstreams a compat strategy pinned to a release
           _resolved.job-name              job title without its lane prefix, used as
                                           `name: build+test (${{ matrix._resolved['job-name'] }})`
           _resolved.error                 only on a leg one of whose deps is not to be had; its
@@ -45,7 +46,7 @@ from typing import Any, Final, Literal, NewType
 import click
 from botocore.exceptions import BotoCoreError, ClientError
 
-from . import failure_reasons, job_names, s3_store
+from . import failure_reasons, job_names, s3_store, versions
 from ._errors import CIError, escape_command_data
 from ._github_api import (
     _OPTION_TOKEN_RE,
@@ -584,13 +585,26 @@ def _classify_orphan_pin(
     dispatch_plans: dict[tuple[Repo, Ref, Execution], DispatchPlan],
     pins: Mapping[Repo, Ref] | None = None,
     ci_run: CiRun | None = None,
+    release_tags: Mapping[Repo, str] | None = None,
 ) -> Literal["triggered rebuild"]:
     """Artifact missing, no producer CI in flight: raise, or record a DispatchPlan.
 
     A pinned or divergent commit is rebuilt by re-running its own CI, never a fork's.
+    A release a compat leg chose is rebuilt by dispatching at its tag: its own CI built it against other upstreams.
     """
     key = (spec.repo, ref, lane)
     producer_manifest = manifest_cache.get((spec.repo, ref))
+    tag = (release_tags or {}).get(spec.repo)
+    if tag is not None:
+        if not can_dispatch:
+            raise LegError(
+                spec.package,
+                f"dep '{spec.package}' at release {tag} of {spec.repo} has no artifact '{artifact_name}' "
+                "and no CI is in flight for it. Set rebuild-missing to rebuild it at the tag.",
+            )
+        _check_lane(spec, ref, artifact_name, lane, producer_manifest)
+        dispatch_plans.setdefault(key, DispatchPlan(repo=spec.repo, ref=Ref(tag), sha=sha, lane=lane))
+        return "triggered rebuild"
     rerun_id = ci_run.id if can_dispatch and ci_run is not None and ci_run.head_repo == spec.repo else None
     pinned = bool(pins and spec.repo in pins)
     if (pinned or not is_normal_ref(spec, ref, sync_branch, sync_exists_by_repo)) and rerun_id is not None:
@@ -625,21 +639,28 @@ def _classify_orphan_pin(
             "on its dispatch-plans, to rebuild it.",
         )
 
-    if producer_manifest is not None:
-        publishing = [k for k, pkgs in producer_manifest.packages_by_kind.items() if spec.package in pkgs]
-        lanes = {producer_manifest.execution_by_kind[k] for k in publishing or producer_manifest.execution_by_kind}
-        if lane not in lanes:
-            raise ResolveError(
-                f"dep '{spec.package}' from {spec.repo}@{ref} is missing its {lane} artifact "
-                f"'{artifact_name}', but the producer's manifest declares no [matrix.<kind>] with "
-                f"execution = '{lane}', so it has no cross-repo-trigger{lane_suffix(lane)}.yml to rebuild "
-                "it. Add the lane to the producer, or drop the dep from this consumer's "
-                f"{lane} kinds."
-            )
-
+    _check_lane(spec, ref, artifact_name, lane, producer_manifest)
     # Keyed by lane too: a producer needed by both lanes needs two dispatches.
     dispatch_plans.setdefault(key, DispatchPlan(repo=spec.repo, ref=ref, sha=sha, lane=lane))
     return "triggered rebuild"
+
+
+def _check_lane(
+    spec: DepSpec, ref: Ref, artifact_name: ArtifactName, lane: Execution, producer_manifest: Manifest | None
+) -> None:
+    """The producer has a cross-repo-trigger workflow for `lane`, which a rebuild dispatches."""
+    if producer_manifest is None:
+        return
+    publishing = [k for k, pkgs in producer_manifest.packages_by_kind.items() if spec.package in pkgs]
+    lanes = {producer_manifest.execution_by_kind[k] for k in publishing or producer_manifest.execution_by_kind}
+    if lane not in lanes:
+        raise ResolveError(
+            f"dep '{spec.package}' from {spec.repo}@{ref} is missing its {lane} artifact "
+            f"'{artifact_name}', but the producer's manifest declares no [matrix.<kind>] with "
+            f"execution = '{lane}', so it has no cross-repo-trigger{lane_suffix(lane)}.yml to rebuild "
+            "it. Add the lane to the producer, or drop the dep from this consumer's "
+            f"{lane} kinds."
+        )
 
 
 _PULL_REQUEST_EVENTS: Final = frozenset({"pull_request", "pull_request_target"})
@@ -839,6 +860,7 @@ def resolve_leg(
     published_in_run: frozenset[PackageName] = frozenset(),
     stale: StaleFallback | None = None,
     expected_in_run: frozenset[str] = frozenset(),
+    release_tags: Mapping[Repo, str] | None = None,
 ) -> tuple[list[ResolvedDep], ResolvedOwn]:
     """Transitive deps (leaves first) and the OWN artifact of one matrix entry.
 
@@ -849,6 +871,7 @@ def resolve_leg(
     """
     local = local or {}
     pins = pins or {}
+    release_tags = release_tags or {}
     # Rebuilds a stale fallback makes unnecessary are not dispatched.
     plans: dict[tuple[Repo, Ref, Execution], DispatchPlan] = {} if stale else dispatch_plans
     plan_key_of: dict[PackageName, tuple[Repo, Ref, Execution]] = {}
@@ -1016,8 +1039,10 @@ def resolve_leg(
             elsewhere = (
                 bool(run.run_ids)
                 and can_dispatch
-                and spec.repo not in pins
-                and is_normal_ref(spec, ref, sync_branch, sync_exists_by_repo)
+                and (
+                    spec.repo in release_tags
+                    or (spec.repo not in pins and is_normal_ref(spec, ref, sync_branch, sync_exists_by_repo))
+                )
                 and s3_store.builds_other_variants(
                     artifact_name, run.run_ids, artifact_index.run_markers(f"{spec.package}-{sha}-")
                 )
@@ -1051,6 +1076,7 @@ def resolve_leg(
                     dispatch_plans=plans,
                     pins=pins,
                     ci_run=ci_run,
+                    release_tags=release_tags,
                 )
                 plan_key_of[spec.package] = (spec.repo, ref, lane)
 
@@ -1208,6 +1234,7 @@ def resolve_packages(
     published_in_run: frozenset[PackageName] = frozenset(),
     stale: StaleFallback | None = None,
     expected_in_run: frozenset[str] = frozenset(),
+    release_tags: Mapping[Repo, str] | None = None,
 ) -> tuple[list[ResolvedDep], dict[PackageName, ResolvedOwn]]:
     """One leg of a kind publishing `prefixes` in build order: the deps to fetch, and each package's artifact.
 
@@ -1246,6 +1273,7 @@ def resolve_packages(
                 published_in_run=published_in_run,
                 stale=attempt,
                 expected_in_run=expected_in_run,
+                release_tags=release_tags,
             )
             for d in deps:
                 if d.source != "local":
@@ -1481,6 +1509,14 @@ def bfs_load_manifests(
     is_flag=True,
     help="Plan a rebuild of a producer whose artifact is missing (output dispatch-plans) instead of failing.",
 )
+@click.option(
+    "--strategy",
+    type=click.Choice(versions.STRATEGIES),
+    default="ref",
+    show_default=True,
+    help="ref: each upstream at its declared ref. highest, lowest: each upstream at the highest or lowest "
+    "release tag that satisfies every `versions` in the closure.",
+)
 def main(
     manifest: str,
     current_branch: str,
@@ -1490,6 +1526,7 @@ def main(
     pin: str,
     expected_artifacts: str,
     rebuild_missing: bool,
+    strategy: versions.Strategy,
 ) -> None:
     try:
         _run(
@@ -1501,8 +1538,9 @@ def main(
             pin,
             expected_artifacts,
             rebuild_missing,
+            strategy,
         )
-    except (ResolveError, ValueError) as e:
+    except (ResolveError, ValueError, versions.VersionError) as e:
         raise CIError(str(e)) from e
 
 
@@ -1515,15 +1553,14 @@ def _run(
     pin: str = "",
     expected_artifacts: str = "",
     rebuild_missing: bool = False,
+    strategy: versions.Strategy = "ref",
 ) -> None:
     if not os.path.exists(manifest):
         raise ResolveError(f"Manifest not found: {manifest}")
 
     with open(manifest) as f:
-        local_manifest = parse_manifest(
-            f.read(),
-            default_repo=self_repo or os.environ.get("GITHUB_REPOSITORY"),
-        )
+        manifest_text = f.read()
+    local_manifest = parse_manifest(manifest_text, default_repo=self_repo or os.environ.get("GITHUB_REPOSITORY"))
 
     sync_branch: Ref | None = None
     if current_branch and is_sync_branch(current_branch):
@@ -1532,6 +1569,15 @@ def _run(
     pins = parse_pin(pin)
     expected_in_run = frozenset(expected_artifacts.split())
     token = select_token()
+    own_repo = local_manifest.package.repo
+    choice = versions.choose(
+        validate_manifest(tomllib.loads(manifest_text)), own_repo, strategy, token, upstream_manifest_path
+    )
+    # An explicit pin wins over a chosen release; this repo stays at the commit under test.
+    release_tags = {Repo(r): t for r, t in choice.tags.items() if r != own_repo and Repo(r) not in pins}
+    pins = {**{r: Ref(choice.pins[r]) for r in release_tags}, **pins}
+    for repo, reason in choice.reasons.items():
+        print(f"{repo}: {choice.tags.get(repo, '-')} ({reason})")
 
     t_start = time.monotonic()
     own_pin = pins.get(Repo(str(local_manifest.package.repo)))
@@ -1548,7 +1594,6 @@ def _run(
 
     t_manifests = time.monotonic()
     own_ref = Ref(current_branch)
-    own_repo = local_manifest.package.repo
     # Packages of this repo resolve against this commit.
     manifest_cache[(own_repo, own_ref)] = local_manifest
     sha_cache: dict[tuple[Repo, Ref], Sha] = {(own_repo, own_ref): own_sha}
@@ -1617,6 +1662,7 @@ def _run(
                         published_in_run=published_in_run,
                         stale=None if (mname, i) in fresh_legs else stale,
                         expected_in_run=expected_in_run,
+                        release_tags=release_tags,
                     )
                 except LegError as e:
                     print(f"::warning::[{mname}] {job_name}: {escape_command_data(str(e))}", file=sys.stderr)
@@ -1645,6 +1691,8 @@ def _run(
                     "direct-artifact-names": " ".join(own.direct_artifact_names),
                     "job-name": job_name,
                 }
+                if release_tags:
+                    resolved_block["release-tags"] = dict(release_tags)
                 resolved_block["crates"] = leg_crates(local_manifest, prefixes, entry, lane)
                 resolved_block["packages"] = {
                     p: {
@@ -1674,7 +1722,8 @@ def _run(
         print(f"Recorded the dep trees of {written} artifact(s) beside them.")
     published = _published_artifacts(local_manifest, matrices_out)
     run_id = os.environ.get("GITHUB_RUN_ID", "")
-    if run_id.isdigit():
+    # A compat strategy's legs publish nothing; no consumer may wait on them.
+    if run_id.isdigit() and strategy == "ref":
         # Consumers wait on this run only for these; for other variants of the commit they plan a rebuild.
         try:
             s3_store.mark_building(sorted(published), int(run_id))
@@ -1682,7 +1731,13 @@ def _run(
             print(f"Run not marked beside the artifacts it builds: {e}")
     # After all legs, so a producer flagged by several legs is planned once.
     branch = current_branch or os.environ.get("GITHUB_HEAD_REF") or os.environ.get("GITHUB_REF_NAME") or "main"
-    plans_out = [plan_record(p, from_sha=own_sha, branch=branch, pin=pin) for p in dispatch_plans.values()]
+    # A rebuild at a release tag builds against the same releases: every pin, and its tag as the branch.
+    plans_out = [
+        plan_record(p, from_sha=own_sha, branch=p.ref, pin=format_pins(pins))
+        if release_tags.get(p.repo) == p.ref
+        else plan_record(p, from_sha=own_sha, branch=branch, pin=pin)
+        for p in dispatch_plans.values()
+    ]
     if plans_out:
         rebuild_repos = ", ".join(sorted(p.repo for p in dispatch_plans.values()))
         print(
@@ -1705,6 +1760,10 @@ def _run(
     outputs["pins"] = format_pins(_used_pins(pins, own_repo, own_sha, matrices_out))
     outputs["artifacts"] = " ".join(sorted(published))
     outputs["dispatch-plans"] = json.dumps(plans_out, separators=(",", ":"))
+    outputs["versions"] = json.dumps(
+        {r: {"tag": choice.tags.get(r, ""), "reason": why} for r, why in choice.reasons.items()},
+        separators=(",", ":"),
+    )
     write_outputs(outputs)
 
     print(

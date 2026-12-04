@@ -155,6 +155,37 @@ def fetch_manifests_layer(
     return out
 
 
+_TAGS_PAGE: Final = 100
+
+
+def list_tags(repo: str, token: str | None) -> list[tuple[str, str]]:
+    """Every tag of `repo` as (name, commit SHA), annotated tags peeled; [] if the repo cannot be read."""
+    owner, name = repo.split("/", 1)
+    out: list[tuple[str, str]] = []
+    after = ""
+    while True:
+        cursor = f', after: "{after}"' if after else ""
+        query = (
+            f'query {{ repository(owner: "{owner}", name: "{name}") {{ '
+            f'refs(refPrefix: "refs/tags/", first: {_TAGS_PAGE}{cursor}) {{ '
+            "pageInfo { hasNextPage endCursor } "
+            "nodes { name target { __typename oid ... on Tag { target { __typename oid } } } } } } }"
+        )
+        data = gh_api_graphql(query, token)
+        repository = (data.get("data") or {}).get("repository") if isinstance(data, dict) else None
+        refs: dict[str, Any] = (repository or {}).get("refs") or {}
+        for node in refs.get("nodes") or ():
+            target = node.get("target") or {}
+            if target.get("__typename") == "Tag":
+                target = target.get("target") or {}
+            if target.get("__typename") == "Commit" and isinstance(target.get("oid"), str):
+                out.append((node["name"], target["oid"]))
+        page = refs.get("pageInfo") or {}
+        if not page.get("hasNextPage"):
+            return out
+        after = page["endCursor"]
+
+
 def compute_deps_hash8(dep_artifact_names: Sequence[str]) -> str | None:
     """First 8 hex chars of SHA-256 over the sorted dep artifact names; None without deps."""
     cleaned = sorted(n for n in dep_artifact_names if n)
