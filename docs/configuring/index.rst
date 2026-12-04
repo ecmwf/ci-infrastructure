@@ -15,6 +15,5 @@ This tutorial brings a repository onto ``ci-infrastructure``, step by step.
    manifest
    downstream
    hpc
-   deploy
    job-scripts
    fork-pull-requests

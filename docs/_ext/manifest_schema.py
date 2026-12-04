@@ -26,7 +26,6 @@ _TABLES = [
     ("[[trigger-downstream]]", manifest.TriggerDownstreamTable),
     ("[downstream]", manifest.DownstreamTable),
     ("[generated]", manifest.GeneratedTable),
-    ("[deploy]", manifest.DeployTable),
 ]
 
 
