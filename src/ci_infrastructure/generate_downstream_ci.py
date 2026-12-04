@@ -1615,7 +1615,7 @@ def _require_approval(jobs: dict[str, Any]) -> dict[str, Any]:
     ordered: dict[str, Any] = {
         _APPROVAL_JOB_ID: {
             "runs-on": SLIM_RUNNER,
-            "permissions": {"pull-requests": "write"},
+            "permissions": {"contents": "read"},
             "steps": [{"uses": "ecmwf/ci-infrastructure/actions/require-ci-approval@main"}],
         }
     }
@@ -2290,7 +2290,7 @@ def render_fork_workflow(m: Manifest) -> str | None:
         # pull_request_target: the workflow files are the base branch's, never the fork's.
         "on": {"pull_request_target": {"types": ["opened", "synchronize", "reopened"]}},
         # statuses: ci.yml's ci-result job posts the required `ci-result` onto the fork's commit.
-        "permissions": {"contents": "read", "pull-requests": "write", "statuses": "write"},
+        "permissions": {"contents": "read", "pull-requests": "read", "statuses": "write"},
         "jobs": {
             "ci": {
                 # Fails at ci.yml's gate until a maintainer re-runs it, approving its commit.

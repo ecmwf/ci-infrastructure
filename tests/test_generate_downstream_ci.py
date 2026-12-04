@@ -1994,7 +1994,7 @@ def test_ci_approval_gate_fronts_every_job(tmp_path: Path) -> None:
 
     assert doc["jobs"]["ci-approval"] == {
         "runs-on": "ubuntu-slim",
-        "permissions": {"pull-requests": "write"},
+        "permissions": {"contents": "read"},
         "steps": [{"uses": "ecmwf/ci-infrastructure/actions/require-ci-approval@main"}],
     }
     for jid, job in doc["jobs"].items():
