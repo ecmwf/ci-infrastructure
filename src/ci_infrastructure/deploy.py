@@ -218,7 +218,7 @@ def check_run(run: Mapping[str, Any], *, repo: str, branch: str = "", sha: str =
 def select_run(repo: str, ref: str, ref_type: str, run_id: str) -> None:
     token = select_token()
     # A tag deploys the run that tested its commit, normally the push to the branch it was tagged on.
-    sha = resolve_ref_to_sha(repo, f"tags/{ref}", token) if ref_type == "tag" else ""
+    sha = resolve_ref_to_sha(repo, f"refs/tags/{ref}", token) if ref_type == "tag" else ""
     branch = "" if sha else ref
     if not run_id:
         query = f"head_sha={sha}" if sha else f"branch={branch}"

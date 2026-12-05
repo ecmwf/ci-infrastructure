@@ -368,7 +368,7 @@ def test_select_run_on_a_tag_takes_the_green_run_of_its_commit(monkeypatch: pyte
         return {"workflow_runs": [{**run, "event": "pull_request", "id": 6}, run]} if "/runs?" in path else run
 
     monkeypatch.setattr(deploy, "select_token", lambda: None)
-    monkeypatch.setattr(deploy, "resolve_ref_to_sha", lambda repo, ref, token: sha if ref == "tags/1.2.3" else "")
+    monkeypatch.setattr(deploy, "resolve_ref_to_sha", lambda repo, ref, token: sha if ref == "refs/tags/1.2.3" else "")
     monkeypatch.setattr(deploy, "gh_api_rest", api)
     outputs: dict[str, str] = {}
     monkeypatch.setattr(deploy, "write_outputs", outputs.update)
