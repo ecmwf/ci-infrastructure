@@ -32,6 +32,7 @@ from ._github_api import (
     EXECUTION_RUNNER,
     Execution,
     ManifestSchemaError,
+    leg_matches,
     resolve_reuse_matrix,
 )
 
@@ -101,6 +102,26 @@ def _check_compiler_inputs(v: tuple[str, ...]) -> tuple[str, ...]:
     if any(not s for s in cleaned):
         raise ValueError(f"'compiler-inputs' contains an empty entry: {list(v)!r}")
     return cleaned
+
+
+def _check_predicate(v: Any, name: str) -> dict[str, tuple[str, ...]]:
+    """A table of matrix field to accepted value(s), as in `when`, `unless`, and `[deploy].legs`."""
+    if not isinstance(v, dict) or not v:
+        raise ValueError(
+            f'must be a non-empty table of matrix field to accepted value(s), e.g. {{ options = ["extended"] }}; '
+            f"got {v!r}"
+        )
+    out: dict[str, tuple[str, ...]] = {}
+    for key, accepted in v.items():
+        values = accepted if isinstance(accepted, (list, tuple)) else [accepted]
+        if not values:
+            raise ValueError(f"{name}.{key} must list at least one accepted value")
+        if any(isinstance(x, (dict, list, tuple)) for x in values):
+            raise ValueError(f"{name}.{key} values must be scalars, got {accepted!r}")
+        if key == "execution" and (bad := sorted({str(x) for x in values} - _LANES)):
+            raise ValueError(f"{name}.execution names no lane: {bad}; lanes are {sorted(_LANES)}")
+        out[str(key)] = tuple(str(x) for x in values)
+    return out
 
 
 class _Table(BaseModel):
@@ -388,23 +409,7 @@ class DepTable(_Table):
     def _predicate_shape(cls, v: Any, info: ValidationInfo) -> Any:
         if v is None:
             return v
-        name = info.field_name
-        if not isinstance(v, dict) or not v:
-            raise ValueError(
-                f'must be a non-empty table of matrix field to accepted value(s), e.g. {{ options = ["extended"] }}; '
-                f"got {v!r}"
-            )
-        out: dict[str, tuple[str, ...]] = {}
-        for key, accepted in v.items():
-            values = accepted if isinstance(accepted, (list, tuple)) else [accepted]
-            if not values:
-                raise ValueError(f"{name}.{key} must list at least one accepted value")
-            if any(isinstance(x, (dict, list, tuple)) for x in values):
-                raise ValueError(f"{name}.{key} values must be scalars, got {accepted!r}")
-            if key == "execution" and (bad := sorted({str(x) for x in values} - _LANES)):
-                raise ValueError(f"{name}.execution names no lane: {bad}; lanes are {sorted(_LANES)}")
-            out[str(key)] = tuple(str(x) for x in values)
-        return out
+        return _check_predicate(v, str(info.field_name))
 
 
 class PackageEntry(_Table):
@@ -627,6 +632,69 @@ class DownstreamTable(_Table):
         return "" if self.run_default == "require-decision" else str(self.run_default)
 
 
+class _DeployTargetTable(_Table):
+    """What every `[deploy.<target>]` shares: the legs whose tested artifacts are deployed."""
+
+    kind: str
+    legs: tuple[dict[str, tuple[str, ...]], ...] = Field(
+        description="Selectors, each a table of leg field to accepted value(s); each must match exactly one leg."
+    )
+
+    @field_validator("legs", mode="before")
+    @classmethod
+    def _selectors(cls, v: Any) -> Any:
+        if not isinstance(v, (list, tuple)) or not v:
+            raise ValueError(
+                f'must be a non-empty list of selector tables, e.g. [{{ cxx-compiler = "icpx" }}]; got {v!r}'
+            )
+        return tuple(_check_predicate(x, f"legs[{i}]") for i, x in enumerate(v))
+
+
+class AtosDeployTable(_DeployTargetTable):
+    """`[deploy.atos]`: legs whose tested artifacts `deploy-atos.yml` copies to the cluster."""
+
+    kind: str = Field(default="build-hpc", description="The `hpc-atos` kind whose legs are deployed.")
+    remote_dir: str = Field(
+        default="$SCRATCH/ci-deploy",
+        alias="remote-dir",
+        description="Base directory on the cluster, expanded there; a deployment goes to "
+        "`<remote-dir>/<repo>/<run-id>/<leg>`.",
+    )
+    site: str | None = Field(default=None, description="Troika site to push to; by default the leg's `site`.")
+    container: str = Field(
+        default="eccr.ecmwf.int/private-ci-images-atos-deployer/ubuntu24.04-hpc-runner:latest",
+        description="Image of the deploy job; its ssh config names the HPC user.",
+    )
+
+    @field_validator("remote_dir")
+    @classmethod
+    def _remote_dir_nonempty(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("remote-dir must be a non-empty path")
+        return v.strip()
+
+
+class ArtifactDeployTable(_DeployTargetTable):
+    """`[deploy.artifact]`: legs whose tested artifacts `deploy-artifact.yml` uploads as one Actions artifact each."""
+
+    kind: str = Field(default="build", description="The kind whose legs are deployed.")
+    retention_days: int = Field(
+        default=7, alias="retention-days", ge=1, le=90, description="Days GitHub keeps the uploaded artifact."
+    )
+
+
+class DeployTables(_Table):
+    """`[deploy]`: one table per target, each generating `deploy-<target>.yml`."""
+
+    atos: AtosDeployTable | None = Field(default=None, description="Copy the trees to the Atos HPC.")
+    artifact: ArtifactDeployTable | None = Field(
+        default=None, description="Upload the trees as a downloadable Actions artifact."
+    )
+
+    def targets(self) -> dict[str, _DeployTargetTable]:
+        return {name: t for name, t in (("atos", self.atos), ("artifact", self.artifact)) if t is not None}
+
+
 class ManifestFile(_Table):
     """The whole of `.ci/manifest.toml`."""
 
@@ -637,6 +705,7 @@ class ManifestFile(_Table):
     downstream: DownstreamTable | None = None
     generated: GeneratedTable | None = None
     matrix: dict[str, MatrixKindTable] = Field(default_factory=dict)
+    deploy: DeployTables | None = None
 
     def published_by(self, kind: str) -> tuple[str, ...]:
         """The prefixes `kind` publishes; empty for a kind that publishes nothing."""
@@ -757,6 +826,28 @@ class ManifestFile(_Table):
         return self
 
     @model_validator(mode="after")
+    def _deploy_legs_exist(self) -> ManifestFile:
+        if self.deploy is None:
+            return self
+        for target, d in self.deploy.targets().items():
+            body = self.matrix.get(d.kind)
+            if body is None:
+                raise ValueError(
+                    f"[deploy.{target}].kind = {d.kind!r} names no [matrix.<kind>]; kinds are {sorted(self.matrix)}"
+                )
+            if target == "atos" and body.execution != EXECUTION_HPC_ATOS:
+                raise ValueError(f'[deploy.atos].kind = {d.kind!r} must be an execution = "{EXECUTION_HPC_ATOS}" kind')
+            legs = self.legs(d.kind)
+            for i, selector in enumerate(d.legs):
+                hits = [leg for leg in legs if leg_matches(leg, selector)]
+                if len(hits) != 1:
+                    raise ValueError(
+                        f"[deploy.{target}].legs[{i}] = {dict(selector)} matches {len(hits)} legs of "
+                        f"[matrix.{d.kind}]; each selector must match exactly one, add fields to tell them apart"
+                    )
+        return self
+
+    @model_validator(mode="after")
     def _no_duplicate_triggers(self) -> ManifestFile:
         seen: set[str] = set()
         for t in self.trigger_downstream:
@@ -824,6 +915,7 @@ _LOC_HEADS: Final = {
     "package": "table",
     "generated": "table",
     "downstream": "table",
+    "deploy": "table",
 }
 
 

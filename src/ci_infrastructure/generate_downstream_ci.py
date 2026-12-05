@@ -54,6 +54,8 @@ from .manifest import (
     TRIGGER_UPSTREAM_CHANGE,
     VISIBILITY_PRIVATE,
     VISIBILITY_PUBLIC,
+    ArtifactDeployTable,
+    AtosDeployTable,
     DepTable,
     ManifestFile,
     Visibility,
@@ -72,6 +74,15 @@ LABEL_GATE_WORKFLOW: Final = "pr-label-downstream-ci.yml"
 HPC_LABEL_WORKFLOW: Final = "pr-label-hpc-ci.yml"
 SYNC_BRANCH_WORKFLOW: Final = "pr-sync-branch.yml"
 RETRY_NIGHTLY_WORKFLOW: Final = "retry-nightly.yml"
+DEPLOY_TARGETS: Final = ("atos", "artifact")
+# Renamed to deploy-atos.yml; kept so the regenerator deletes it.
+_RETIRED_DEPLOY_WORKFLOW: Final = "deploy-hpc.yml"
+
+
+def deploy_workflow(target: str) -> str:
+    return f"deploy-{target}.yml"
+
+
 # Every file _render_one_repo may write or delete; the regenerate bot touches no other.
 GENERATED_WORKFLOWS: Final = (
     FORK_CI_WORKFLOW,
@@ -84,6 +95,8 @@ GENERATED_WORKFLOWS: Final = (
     SYNC_BRANCH_WORKFLOW,
     RETRY_NIGHTLY_WORKFLOW,
     "ci.yml",
+    *(deploy_workflow(t) for t in DEPLOY_TARGETS),
+    _RETIRED_DEPLOY_WORKFLOW,
 )
 # Re-runs of a failed scheduled CI run, beyond its first attempt.
 NIGHTLY_RETRIES: Final = 2
@@ -245,6 +258,35 @@ class MatrixKind:
 
 
 @dataclass(frozen=True)
+class DeployRef:
+    """`[deploy.<target>]`, with what the plan needs to know of its kind."""
+
+    target: str
+    kind: str
+    legs: tuple[Mapping[str, tuple[str, ...]], ...]
+    # What the kind publishes: deployed beside its deps.
+    packages: tuple[str, ...]
+    # atos only.
+    remote_dir: str = ""
+    site: str | None = None
+    container: str = ""
+    # artifact only.
+    retention_days: int = 0
+
+    def config_json(self) -> str:
+        """The `config` input of actions/deploy-plan."""
+        config: dict[str, Any] = {
+            "target": self.target,
+            "kind": self.kind,
+            "legs": [{k: list(v) for k, v in sel.items()} for sel in self.legs],
+            "packages": list(self.packages),
+        }
+        if self.target == "atos":
+            config |= {"remote-dir": self.remote_dir, "site": self.site}
+        return json.dumps(config, separators=(",", ":"))
+
+
+@dataclass(frozen=True)
 class TriggerDownstream:
     repo: str
     ref: str
@@ -297,6 +339,7 @@ class Manifest:
     downstream_default: str = ""
     generated_header: str = ""
     packages: dict[str, PackageRef] = field(default_factory=dict)
+    deploy: dict[str, DeployRef] = field(default_factory=dict)
 
 
 def parse_manifest(path: Path) -> Manifest:
@@ -364,7 +407,22 @@ def _build_manifest(path: Path, raw_dict: dict[str, Any]) -> Manifest:
         downstream_default=raw.downstream.default_level if raw.downstream else "",
         generated_header=_normalise_header(raw.generated.header if raw.generated else ""),
         packages=packages,
+        deploy=_deploy_refs(raw, matrices),
     )
+
+
+def _deploy_refs(raw: ManifestFile, matrices: Mapping[str, MatrixKind]) -> dict[str, DeployRef]:
+    if raw.deploy is None:
+        return {}
+    out = {}
+    for target, d in raw.deploy.targets().items():
+        extra: dict[str, Any] = {}
+        if isinstance(d, AtosDeployTable):
+            extra = {"remote_dir": d.remote_dir, "site": d.site, "container": d.container}
+        elif isinstance(d, ArtifactDeployTable):
+            extra = {"retention_days": d.retention_days}
+        out[target] = DeployRef(target=target, kind=d.kind, legs=d.legs, packages=matrices[d.kind].packages, **extra)
+    return out
 
 
 def _resolve_matrices(path: Path, raw: ManifestFile) -> dict[str, MatrixKind]:
@@ -2266,6 +2324,11 @@ def _render_one_repo(
         from .ci_yml import CI_YML, render_ci_workflow
 
         rendered.append((CI_YML, render_ci_workflow(m, by_repo)))
+    from .deploy_yml import render_deploy_workflow
+
+    for target in DEPLOY_TARGETS:
+        rendered.append((deploy_workflow(target), render_deploy_workflow(m, by_repo, target)))
+    rendered.append((_RETIRED_DEPLOY_WORKFLOW, None))
     for basename, content in rendered:
         path = wf_dir / basename
         existed = path.exists()

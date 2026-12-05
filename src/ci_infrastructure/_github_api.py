@@ -354,6 +354,11 @@ def write_outputs(outputs: Mapping[str, object]) -> None:
             print(line)
 
 
+def leg_matches(leg: Mapping[str, Any], selector: Mapping[str, Sequence[str]]) -> bool:
+    """Every field of `selector` is set on `leg` to one of its accepted values."""
+    return all(key in leg and str(leg[key]) in accepted for key, accepted in selector.items())
+
+
 class ManifestSchemaError(Exception):
     """A manifest violates the shared matrix schema."""
 
