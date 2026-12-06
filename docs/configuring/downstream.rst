@@ -213,7 +213,7 @@ The downstream workflow can also be started by hand for a pull request, with a l
 see :doc:`fork-pull-requests`.
 
 To merge, a pull request needs exactly one ``run-downstream-ci:*`` label
-or the explicit opt-out ``downstream-ci-not-needed``;
+or the explicit opt-out ``downstream-ci-not-needed``, not both: a level label beside the opt-out fails the statuses and dispatches nothing;
 the lanes' statuses ``downstream/runner`` and ``downstream/hpc-atos`` are the required checks.
 Until a pull request decides, nothing posts them, so they block as *Expected*.
 :action:`post-downstream-decision` sets them to success for the opt-out,

@@ -7,7 +7,8 @@ description: >
   When the event just set a level label, `<label>:all` or `<label>:<n>`, dispatch
   each of `workflows` on the default branch with the pull request's number and
   that level; with `default-level`, removing the last level label or
-  `opt-out-label` dispatches at that level; any other event or label dispatches nothing. Payload only, so safe
+  `opt-out-label` dispatches at that level; any other event or label, or a level label beside another level label or
+  `opt-out-label`, dispatches nothing. Payload only, so safe
   under pull_request_target. The dispatched run checks the commit's CI itself.
   Needs `actions: write`.
 
@@ -64,6 +65,9 @@ runs:
           echo "Dispatch downstream: '$name' removed; the repository's default is '$level'"
         elif [ "$action" != labeled ] || [ "$level" = "$name" ] || ! is_level "$level"; then
           echo "Dispatch downstream: '${name:-no label}' is not a level label; nothing to dispatch"
+          exit 0
+        elif [ "$deciding" -gt 1 ]; then
+          echo "Dispatch downstream: '$name' contradicts another level label or '${OPT_OUT_INPUT:-}'; nothing to dispatch"
           exit 0
         fi
 

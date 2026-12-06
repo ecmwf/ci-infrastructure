@@ -8,7 +8,7 @@ description: >
   `downstream/<lane>` statuses, which the orchestrators later set to the result.
   `opt-out-label` alone is success; setting a level label, `<label>:all` or
   `<label>:<n>`, is pending until the dispatched lanes report; more than one level
-  label is failure. Otherwise nothing is posted: an undecided pull request's
+  label, or a level label together with `opt-out-label`, is failure. Otherwise nothing is posted: an undecided pull request's
   statuses stay "Expected", and a finished result is never reset. With
   `default-level`, no level label and no `opt-out-label` is a run decision too,
   pending from the event that makes it so: a new commit, or the removed label. A lane without
@@ -121,7 +121,8 @@ runs:
             decision=undecided
           fi
         elif [ "${#found[@]}" -eq 1 ] && [ "$level" != "${found[0]}" ] &&
-             { [ "$level" = all ] || [[ "$level" =~ ^[1-9][0-9]*$ ]]; }; then
+             { [ "$level" = all ] || [[ "$level" =~ ^[1-9][0-9]*$ ]]; } &&
+             ! jq -e --arg l "$OPT_OUT_INPUT" '[.pull_request.labels[].name] | index($l) != null' "$event" >/dev/null; then
           decision=run
         else
           decision=conflict
@@ -132,7 +133,7 @@ runs:
         # and on any other event the lanes' result for this commit stands.
         case "$decision" in
           skip) state=success; description="Downstream CI not needed" ;;
-          conflict) state=failure; description="Set exactly one of '$LABEL_INPUT:all' or '$LABEL_INPUT:<n>'" ;;
+          conflict) state=failure; description="Set exactly one of '$LABEL_INPUT:all', '$LABEL_INPUT:<n>' or '$OPT_OUT_INPUT'" ;;
           run)
             action="$(jq -r '.action // empty' "$event")"
             if [ "$defaulted" = true ]; then
