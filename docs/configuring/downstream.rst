@@ -167,6 +167,16 @@ the key of the bot App is an environment secret that only ``main`` of ci-infrast
 It also pins the ``rev`` of the ci-infrastructure hooks in ``.pre-commit-config.yaml`` to the commit that generated them,
 so the pull request is checked by the hooks that match its files.
 
+The generated workflows call ci-infrastructure's actions at a commit, ``…/actions/<name>@<sha> # main``,
+and every third-party action at a full commit SHA, so each commit of a repository, a release tag or an old branch,
+keeps the actions it was generated with.
+Only a manual run with ``advance-pin`` ticked, the default, moves the pin to the commit of ci-infrastructure it runs from.
+The nightly run, and a manual run without ``advance-pin``, keep each repository's pin;
+a repository whose generated content would change then fails, and needs a manual run with ``advance-pin``.
+:action:`validate-generated-workflows` compares with the pin of the checked-in files, so a pin alone is never drift.
+Inside ci-infrastructure, an action does not call another by ref, which would leave it at ``main``:
+``python -m ci_infrastructure.inline_actions`` writes the other's steps into it, and a test fails on a stale copy.
+
 The repositories and their settings are listed in ``.github/rolled-out-repos.toml`` of ci-infrastructure;
 the bot App must be installed on each of them.
 ``labels`` are set on a new pull request, by default ``downstream-ci-not-needed`` and ``hpc-ci-not-needed``, since it changes only generated workflows.
