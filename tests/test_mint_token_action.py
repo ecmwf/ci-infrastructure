@@ -22,6 +22,7 @@ def _check(tmp_path: Path, repositories: str, permissions: str) -> tuple[int, st
         "REPOSITORIES": repositories,
         "PERMISSIONS": permissions,
         "GITHUB_OUTPUT": str(outputs),
+        "GITHUB_ACTION_PATH": str(Path(__file__).resolve().parents[1] / "actions" / "mint-token"),
     }
     proc = subprocess.run(
         ["bash", "-c", action_run_body("mint-token", "check")], env=env, capture_output=True, text=True, check=False

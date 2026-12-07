@@ -96,7 +96,40 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
+    # inline: _ensure-python-ci-infrastructure
+    - id: _ensure-python-ci-infrastructure--locate
+      shell: bash
+      env:
+        FORCE_REINSTALL_INPUT: ''
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/locate.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/locate.sh"
+    - id: _ensure-python-ci-infrastructure--restore
+      if: steps._ensure-python-ci-infrastructure--locate.outputs.cache-key != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    - id: _ensure-python-ci-infrastructure--install
+      shell: bash
+      env:
+        BAKED: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.baked }}
+        FORCE: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.force }}
+        REPO_ROOT: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.repo-root }}
+        PYTHON: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.python }}
+        VENV: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/install.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/install.sh"
+    - id: _ensure-python-ci-infrastructure--3
+      if: steps._ensure-python-ci-infrastructure--locate.outputs.cache-key != '' && steps._ensure-python-ci-infrastructure--restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    # end inline: _ensure-python-ci-infrastructure
 
     - name: Configure S3 artifact store
       shell: bash
@@ -118,12 +151,43 @@ runs:
         echo "S3 artifact bucket: ${ARTIFACT_S3_BUCKET:-<unset>}"
 
     # Installs sccache on the runner and resolves its config; the job gets both shipped.
-    - name: Set up sccache
+    # inline: setup-sccache
+    #   name: Set up sccache
+    #   id: sccache
+    #   if: env.SCCACHE_BUCKET != '' && toJSON(fromJSON(inputs.matrix-leg || '{}').sccache) != 'false'
+    #   with:
+    #     cache-key-suffix: ${{ fromJSON(inputs.matrix-leg || '{}').platform }}-${{ fromJSON(inputs.matrix-leg || '{}').cxx-compiler }}-${{ fromJSON(inputs.matrix-leg || '{}').build-type }}${{ fromJSON(inputs.matrix-leg || '{}').options && format('-{0}', fromJSON(inputs.matrix-leg || '{}').options) || '' }}
+    - name: Install sccache
+      id: sccache--0
+      if: env.SCCACHE_BUCKET != '' && toJSON(fromJSON(inputs.matrix-leg || '{}').sccache) != 'false'
+      uses: mozilla-actions/sccache-action@9e7fa8a12102821edf02ca5dbea1acd0f89a2696 # v0.0.10
+    - name: Configure sccache backend
+      id: sccache--1
+      if: env.SCCACHE_BUCKET != '' && toJSON(fromJSON(inputs.matrix-leg || '{}').sccache) != 'false'
+      shell: bash
+      env:
+        BACKEND_INPUT: s3
+        SUFFIX: ${{ fromJSON(inputs.matrix-leg || '{}').platform }}-${{ fromJSON(inputs.matrix-leg || '{}').cxx-compiler }}-${{ fromJSON(inputs.matrix-leg || '{}').build-type }}${{ fromJSON(inputs.matrix-leg || '{}').options && format('-{0}', fromJSON(inputs.matrix-leg || '{}').options) || '' }}
+        REDIS_URL_INPUT: ''
+        S3_BUCKET_INPUT: ''
+        S3_REGION_INPUT: ''
+        S3_ENDPOINT_INPUT: ''
+        S3_USE_SSL_INPUT: ''
+      run: |
+        d="$GITHUB_ACTION_PATH/../setup-sccache"
+        [ -f "$d/configure.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../setup-sccache"
+        bash "$d/configure.sh"
+    - name: Start sccache
       id: sccache
       if: env.SCCACHE_BUCKET != '' && toJSON(fromJSON(inputs.matrix-leg || '{}').sccache) != 'false'
-      uses: ecmwf/ci-infrastructure/actions/setup-sccache@main
-      with:
-        cache-key-suffix: ${{ fromJSON(inputs.matrix-leg || '{}').platform }}-${{ fromJSON(inputs.matrix-leg || '{}').cxx-compiler }}-${{ fromJSON(inputs.matrix-leg || '{}').build-type }}${{ fromJSON(inputs.matrix-leg || '{}').options && format('-{0}', fromJSON(inputs.matrix-leg || '{}').options) || '' }}
+      shell: bash
+      run: |
+        if SCCACHE_IDLE_TIMEOUT=0 sccache --start-server; then
+          exit 0
+        fi
+        echo "::warning::sccache did not start; building without it"
+        printf '%s=\n' RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER >> "$GITHUB_ENV"
+    # end inline: setup-sccache
 
     - name: Submit build job and wait
       id: submit
@@ -192,16 +256,114 @@ runs:
         if [ -n "$TROIKA_USER" ]; then args+=(--troika-user "$TROIKA_USER"); fi
         "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc cancel "${args[@]}"
 
+    # inline: publish-artifact
+    #   name: Publish
+    #   if: ${{ inputs.publish != 'false' && steps.submit.outputs.batch != 'true' }}
+    #   with:
+    #     install-path: ${{ steps.submit.outputs.install-path }}
+    #     artifact-name: ${{ inputs.artifact-name }}
+    #     found: ${{ steps.submit.outputs.cache-hit }}
+    #     s3-bucket: ${{ inputs.s3-bucket }}
+    #     s3-region: ${{ inputs.s3-region }}
+    #     s3-endpoint: ${{ inputs.s3-endpoint }}
+    #     s3-use-ssl: ${{ inputs.s3-use-ssl }}
+    #     s3-key-prefix: ${{ inputs.s3-key-prefix }}
+    #     s3-ca-bundle: ${{ inputs.s3-ca-bundle }}
     - name: Publish
-      if: ${{ inputs.publish != 'false' && steps.submit.outputs.batch != 'true' }}
-      uses: ecmwf/ci-infrastructure/actions/publish-artifact@main
+      id: publish-artifact--_ensure-python-ci-infrastructure--locate
+      if: inputs.publish != 'false' && steps.submit.outputs.batch != 'true'
+      shell: bash
+      env:
+        FORCE_REINSTALL_INPUT: ''
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/locate.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/locate.sh"
+    - name: Publish
+      id: publish-artifact--_ensure-python-ci-infrastructure--restore
+      if: (inputs.publish != 'false' && steps.submit.outputs.batch != 'true') && (steps.publish-artifact--_ensure-python-ci-infrastructure--locate.outputs.cache-key != '')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
-        install-path: ${{ steps.submit.outputs.install-path }}
-        artifact-name: ${{ inputs.artifact-name }}
-        found: ${{ steps.submit.outputs.cache-hit }}
-        s3-bucket: ${{ inputs.s3-bucket }}
-        s3-region: ${{ inputs.s3-region }}
-        s3-endpoint: ${{ inputs.s3-endpoint }}
-        s3-use-ssl: ${{ inputs.s3-use-ssl }}
-        s3-key-prefix: ${{ inputs.s3-key-prefix }}
-        s3-ca-bundle: ${{ inputs.s3-ca-bundle }}
+        path: ${{ steps.publish-artifact--_ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps.publish-artifact--_ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    - name: Publish
+      id: publish-artifact--_ensure-python-ci-infrastructure--install
+      if: inputs.publish != 'false' && steps.submit.outputs.batch != 'true'
+      shell: bash
+      env:
+        BAKED: ${{ steps.publish-artifact--_ensure-python-ci-infrastructure--locate.outputs.baked }}
+        FORCE: ${{ steps.publish-artifact--_ensure-python-ci-infrastructure--locate.outputs.force }}
+        REPO_ROOT: ${{ steps.publish-artifact--_ensure-python-ci-infrastructure--locate.outputs.repo-root }}
+        PYTHON: ${{ steps.publish-artifact--_ensure-python-ci-infrastructure--locate.outputs.python }}
+        VENV: ${{ steps.publish-artifact--_ensure-python-ci-infrastructure--locate.outputs.venv }}
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/install.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/install.sh"
+    - name: Publish
+      id: publish-artifact--_ensure-python-ci-infrastructure--3
+      if: (inputs.publish != 'false' && steps.submit.outputs.batch != 'true') && (steps.publish-artifact--_ensure-python-ci-infrastructure--locate.outputs.cache-key != '' && steps.publish-artifact--_ensure-python-ci-infrastructure--restore.outputs.cache-hit != 'true')
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps.publish-artifact--_ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps.publish-artifact--_ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    - name: Configure S3 artifact store
+      id: publish-artifact--4
+      if: inputs.publish != 'false' && steps.submit.outputs.batch != 'true'
+      shell: bash
+      env:
+        S3_BUCKET_INPUT: ${{ inputs.s3-bucket }}
+        S3_REGION_INPUT: ${{ inputs.s3-region }}
+        S3_ENDPOINT_INPUT: ${{ inputs.s3-endpoint }}
+        S3_USE_SSL_INPUT: ${{ inputs.s3-use-ssl }}
+        S3_KEY_PREFIX_INPUT: ${{ inputs.s3-key-prefix }}
+        S3_CA_BUNDLE_INPUT: ${{ inputs.s3-ca-bundle }}
+      run: |
+        set -euo pipefail
+        if [ -n "$S3_BUCKET_INPUT" ]; then echo "ARTIFACT_S3_BUCKET=$S3_BUCKET_INPUT" >> "$GITHUB_ENV"; fi
+        if [ -n "$S3_REGION_INPUT" ]; then echo "ARTIFACT_S3_REGION=$S3_REGION_INPUT" >> "$GITHUB_ENV"; fi
+        if [ -n "$S3_ENDPOINT_INPUT" ]; then echo "ARTIFACT_S3_ENDPOINT=$S3_ENDPOINT_INPUT" >> "$GITHUB_ENV"; fi
+        if [ -n "$S3_USE_SSL_INPUT" ]; then echo "ARTIFACT_S3_USE_SSL=$S3_USE_SSL_INPUT" >> "$GITHUB_ENV"; fi
+        if [ -n "$S3_KEY_PREFIX_INPUT" ]; then echo "ARTIFACT_S3_KEY_PREFIX=$S3_KEY_PREFIX_INPUT" >> "$GITHUB_ENV"; fi
+        if [ -n "$S3_CA_BUNDLE_INPUT" ]; then echo "ARTIFACT_S3_CA_BUNDLE=$S3_CA_BUNDLE_INPUT" >> "$GITHUB_ENV"; fi
+        echo "S3 artifact bucket: ${ARTIFACT_S3_BUCKET:-<unset>}"
+    - name: Validate publish inputs
+      id: publish-artifact--5
+      if: inputs.publish != 'false' && steps.submit.outputs.batch != 'true'
+      shell: bash
+      run: |
+        # Composite `required:` is not enforced, and an input can evaluate to empty.
+        missing=()
+        [ -z "${ARTIFACT_NAME}" ] && missing+=("artifact-name")
+        [ -z "${INSTALL_PATH}" ] && missing+=("install-path")
+        if [ "${#missing[@]}" -gt 0 ]; then
+          echo "::error::publish-artifact: required input(s) empty: ${missing[*]}." >&2
+          echo "::error::Most often this means an upstream composite step's matrix-leg decode (jq) returned empty." >&2
+          exit 1
+        fi
+      env:
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        INSTALL_PATH: ${{ steps.submit.outputs.install-path }}
+    - name: Create artifact tar
+      id: publish-artifact--6
+      if: (inputs.publish != 'false' && steps.submit.outputs.batch != 'true') && ((steps.submit.outputs.cache-hit) != 'true')
+      shell: bash
+      env:
+        ARTIFACT_NAME_INPUT: ${{ inputs.artifact-name }}
+        INSTALL_PATH_INPUT: ${{ steps.submit.outputs.install-path }}
+      run: |
+        set -euo pipefail
+        # gzip's default level took ~100s for ecflow's install tree; -1 is several times faster.
+        tar -cf - -C "$INSTALL_PATH_INPUT" . | gzip -1 > "$RUNNER_TEMP/$ARTIFACT_NAME_INPUT.tar.gz"
+    - name: Upload artifact to S3 store
+      id: publish-artifact--7
+      if: (inputs.publish != 'false' && steps.submit.outputs.batch != 'true') && ((steps.submit.outputs.cache-hit) != 'true')
+      shell: bash
+      env:
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+      run: |
+        set -euo pipefail
+        "$CI_INFRASTRUCTURE_PYTHON" -I -m ci_infrastructure.s3_store upload \
+          --name "$ARTIFACT_NAME" \
+          --file "$RUNNER_TEMP/${ARTIFACT_NAME}.tar.gz"
+    # end inline: publish-artifact

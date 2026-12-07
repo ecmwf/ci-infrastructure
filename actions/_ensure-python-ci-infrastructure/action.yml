@@ -38,105 +38,11 @@ runs:
       shell: bash
       env:
         FORCE_REINSTALL_INPUT: ${{ inputs.force-reinstall }}
+      # ARC's Kubernetes mode mounts the action tree elsewhere; re-anchor on the work root.
       run: |
-        set -euo pipefail
-
-        rel="src/ci_infrastructure/__init__.py"
-
-        # Relative paths, so an installed tree and a source tree compare equal. The package
-        # data (pyproject.toml's package-data) counts too: a template-only change must not
-        # reuse a stale baked interpreter.
-        pkg_hash() {
-          local dir="$1" list
-          [ -d "$dir" ] || return 1
-          list="$(cd "$dir" && find . -name '__pycache__' -prune -o -type f \
-                  \( -name '*.py' -o -name '*.j2' -o -name '*.yml' -o -name '*.pem' \) -print \
-                  | LC_ALL=C sort)"
-          [ -n "$list" ] || return 1
-          ( cd "$dir" && printf '%s\n' "$list" | xargs sha256sum | sha256sum | cut -c1-16 )
-        }
-
-        # The workspace wins when it is a ci-infrastructure checkout (this repo's CI).
-        cands=()
-        if [ -n "${GITHUB_WORKSPACE:-}" ] && [ -f "$GITHUB_WORKSPACE/$rel" ] \
-           && grep -qE '^name[[:space:]]*=[[:space:]]*"ci-infrastructure"' "$GITHUB_WORKSPACE/pyproject.toml" 2>/dev/null; then
-          cands+=( "$GITHUB_WORKSPACE" )
-        fi
-        cands+=( "${GITHUB_ACTION_PATH:-}/../.." )
-        case "${GITHUB_ACTION_PATH:-}" in
-          */_actions/*)
-            if [ -n "${RUNNER_WORKSPACE:-}" ]; then
-              # ARC's Kubernetes mode mounts the work tree elsewhere, so
-              # re-anchor the _actions tail on the in-container work root.
-              cands+=( "$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../.." )
-            fi
-            ;;
-        esac
-        repo_root=""
-        for cand in "${cands[@]}"; do
-          if [ -f "$cand/$rel" ] && [ -f "$cand/pyproject.toml" ]; then
-            repo_root="$(cd "$cand" && pwd -P)"
-            break
-          fi
-        done
-        if [ -z "$repo_root" ]; then
-          echo "::error::_ensure-python-ci-infrastructure: cannot locate a ci-infrastructure checkout (probed: ${cands[*]})." >&2
-          exit 1
-        fi
-        if [ "$repo_root" = "${GITHUB_WORKSPACE:-}" ]; then
-          echo "_ensure-python-ci-infrastructure: sources = the job workspace ($repo_root)"
-        else
-          echo "_ensure-python-ci-infrastructure: sources = the action checkout ($repo_root)"
-        fi
-
-        # The env var reaches nested calls, which cannot forward inputs.
-        force_reinstall=false
-        [ "${FORCE_REINSTALL_INPUT:-}" = "true" ] && force_reinstall=true
-        [ "${CI_INFRASTRUCTURE_FORCE_REINSTALL:-}" = "true" ] && force_reinstall=true
-        if $force_reinstall && [ "$repo_root" != "${GITHUB_WORKSPACE:-}" ]; then
-          echo "::warning::_ensure-python-ci-infrastructure: force-reinstall is set, but the workspace is not a ci-infrastructure checkout — installing from the action checkout ($repo_root), which is the ref this action was pinned at, not a branch under test."
-        fi
-
-        checkout_hash="$(pkg_hash "$repo_root/src/ci_infrastructure")" \
-          || { echo "::error::_ensure-python-ci-infrastructure: no package files under $repo_root/src/ci_infrastructure" >&2; exit 1; }
-
-        python="${CI_INFRASTRUCTURE_PYTHON:-}"
-        baked_ok=false
-        if ! $force_reinstall && [ -n "$python" ] && [ -x "$python" ] \
-           && "$python" -c "import ci_infrastructure.hpc.orchestrate" >/dev/null 2>&1; then
-          baked_dir="$("$python" -c 'import ci_infrastructure, os; print(os.path.dirname(os.path.abspath(ci_infrastructure.__file__)))' 2>/dev/null || true)"
-          baked_hash="$(pkg_hash "$baked_dir" || true)"
-          if [ -n "$baked_hash" ] && [ "$baked_hash" = "$checkout_hash" ]; then
-            baked_ok=true
-            echo "_ensure-python-ci-infrastructure: reusing the baked interpreter $python (package digest $baked_hash matches the checkout)"
-          else
-            baked_ref="${CI_INFRASTRUCTURE_BAKED_REF:-}"
-            echo "::warning::_ensure-python-ci-infrastructure: the ci-infrastructure baked into this image does not match the checkout (baked package digest ${baked_hash:-unreadable}, checkout $checkout_hash${baked_ref:+, image built from $baked_ref}); installing from the checkout instead. Expected on a pull request or just after a merge to main, until images.yml republishes the image; if it persists, check images.yml."
-          fi
-        fi
-
-        if ! $baked_ok; then
-          ref="${GITHUB_ACTION_REF:-main}"
-          src_hash="$(cd "$repo_root" && find pyproject.toml src \
-            \( -name '__pycache__' -o -name '*.egg-info' \) -prune -o \
-            -type f -exec sha256sum {} + | sort -k 2 | sha256sum | cut -c1-16)"
-          venv_root="${RUNNER_TOOL_CACHE}/ci-infrastructure-venv"
-          venv="${venv_root}/${ref}-${src_hash}"
-          python="$venv/bin/python"
-          # Hosted runners start empty. Only those with an image version, which keys the system
-          # Python the venv links to; not with uv, whose managed CPython is outside the venv.
-          if [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] && [ -n "${ImageVersion:-}" ] \
-             && ! $force_reinstall && [ ! -d "$venv" ] && ! command -v uv >/dev/null 2>&1; then
-            echo "cache-key=ci-infrastructure-venv-${ImageOS:-}-${ImageVersion}-$(uname -m)-${ref}-${src_hash}" >> "$GITHUB_OUTPUT"
-          fi
-        fi
-        {
-          echo "baked=$baked_ok"
-          echo "force=$force_reinstall"
-          echo "repo-root=$repo_root"
-          echo "python=$python"
-          echo "venv=${venv:-}"
-        } >> "$GITHUB_OUTPUT"
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/locate.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/locate.sh"
 
     - id: restore
       if: steps.locate.outputs.cache-key != ''
@@ -153,83 +59,11 @@ runs:
         REPO_ROOT: ${{ steps.locate.outputs.repo-root }}
         PYTHON: ${{ steps.locate.outputs.python }}
         VENV: ${{ steps.locate.outputs.venv }}
+      # ARC's Kubernetes mode mounts the action tree elsewhere; re-anchor on the work root.
       run: |
-        set -euo pipefail
-        python="$PYTHON"
-        if [ "$BAKED" != "true" ]; then
-          force_reinstall="$FORCE"
-          repo_root="$REPO_ROOT"
-          venv="$VENV"
-          venv_root="$(dirname "$venv")"
-          if $force_reinstall && [ -d "$venv" ]; then
-            echo "_ensure-python-ci-infrastructure: force-reinstall — discarding the cached venv at $venv"
-            rm -rf "$venv"
-          fi
-          if [ -x "$python" ] && "$python" -c "import ci_infrastructure.hpc.orchestrate" >/dev/null 2>&1; then
-            echo "_ensure-python-ci-infrastructure: reusing existing venv at $venv (no pip install needed)"
-          else
-            if [ -x "$python" ]; then
-              echo "_ensure-python-ci-infrastructure: existing venv at $venv is incomplete (import check failed) — rebuilding from scratch."
-              rm -rf "$venv"
-            fi
-            echo "_ensure-python-ci-infrastructure: no venv at $venv — creating one now."
-            echo "  This installs ci-infrastructure from $repo_root, pulling its deps"
-            echo "  (pydantic, boto3, click, PyYAML, jinja2) from PyPI and troika from GitHub over git; if this"
-            echo "  container has no outbound access to PyPI and GitHub the install will stall below."
-
-            start=$SECONDS
-            if command -v uv >/dev/null 2>&1; then
-              # uv is the images' way to a Python (public-images/README.md); the venv
-              # gets the same uv-managed CPython the baked interpreter is.
-              echo "  using $(uv --version) with a uv-managed CPython 3.12"
-              UV_PYTHON_PREFERENCE=only-managed uv venv --python 3.12 "$venv"
-              # Not --quiet, so a stall is visible; the timeout makes blocked egress fail fast.
-              echo "  uv pip install ci-infrastructure from $repo_root ..."
-              # [runtime]: the base install is only what the pre-commit hook needs.
-              UV_HTTP_TIMEOUT=60 uv pip install --python "$venv/bin/python" "$repo_root[runtime]"
-            else
-              # A system interpreter, not the consumer's setup-python one nor an
-              # activated venv (setup-uv, a recipe's); gate = requires-python.
-              bootstrap_path="$PATH"
-              for exclude in "${pythonLocation:+$pythonLocation/bin}" "${VIRTUAL_ENV:+$VIRTUAL_ENV/bin}"; do
-                [ -n "$exclude" ] || continue
-                cleaned=""
-                IFS=:
-                for p in $bootstrap_path; do
-                  [ "$p" = "$exclude" ] && continue
-                  cleaned="${cleaned:+$cleaned:}$p"
-                done
-                unset IFS
-                bootstrap_path="$cleaned"
-              done
-
-              bootstrap_py=""
-              for cand in python3.13 python3.12 python3.11 python3; do
-                if path="$(PATH="$bootstrap_path" command -v "$cand" 2>/dev/null)"; then
-                  if "$path" -c 'import sys; sys.exit(0 if sys.version_info >= (3,11,2) else 1)'; then
-                    bootstrap_py="$path"
-                    break
-                  fi
-                fi
-              done
-
-              if [ -z "$bootstrap_py" ]; then
-                echo "::error::_ensure-python-ci-infrastructure: no Python >=3.11.2 found on PATH after excluding the consumer setup-python interpreter (pythonLocation=${pythonLocation:-<unset>}) and any activated venv (VIRTUAL_ENV=${VIRTUAL_ENV:-<unset>}). Install uv (preferred) or python3.11.2+ in the runner image, or in the consumer container." >&2
-                exit 1
-              fi
-
-              echo "  using bootstrap interpreter: $bootstrap_py ($("$bootstrap_py" --version 2>&1))"
-              "$bootstrap_py" -m venv "$venv"
-              echo "  pip install ci-infrastructure from $repo_root ..."
-              "$venv/bin/pip" install --no-input --timeout 60 --retries 2 --disable-pip-version-check "$repo_root[runtime]"
-            fi
-            echo "_ensure-python-ci-infrastructure: venv ready in $((SECONDS - start))s"
-          fi
-          # Persistent hosts would collect one venv per ci-infrastructure change; keep only this one.
-          find "$venv_root" -mindepth 1 -maxdepth 1 -type d ! -path "$venv" -exec rm -rf {} + 2>/dev/null || true
-        fi
-        echo "CI_INFRASTRUCTURE_PYTHON=$python" >> "$GITHUB_ENV"
-        echo "python=$python" >> "$GITHUB_OUTPUT"
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/install.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/install.sh"
 
     - if: steps.locate.outputs.cache-key != '' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

@@ -49,8 +49,43 @@ outputs:
 runs:
   using: composite
   steps:
-    - if: inputs.check-workflows == 'true'
-      uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
+    # inline: _ensure-python-ci-infrastructure
+    #   if: inputs.check-workflows == 'true'
+    - id: _ensure-python-ci-infrastructure--locate
+      if: inputs.check-workflows == 'true'
+      shell: bash
+      env:
+        FORCE_REINSTALL_INPUT: ''
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/locate.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/locate.sh"
+    - id: _ensure-python-ci-infrastructure--restore
+      if: (inputs.check-workflows == 'true') && (steps._ensure-python-ci-infrastructure--locate.outputs.cache-key != '')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    - id: _ensure-python-ci-infrastructure--install
+      if: inputs.check-workflows == 'true'
+      shell: bash
+      env:
+        BAKED: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.baked }}
+        FORCE: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.force }}
+        REPO_ROOT: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.repo-root }}
+        PYTHON: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.python }}
+        VENV: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/install.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/install.sh"
+    - id: _ensure-python-ci-infrastructure--3
+      if: (inputs.check-workflows == 'true') && (steps._ensure-python-ci-infrastructure--locate.outputs.cache-key != '' && steps._ensure-python-ci-infrastructure--restore.outputs.cache-hit != 'true')
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    # end inline: _ensure-python-ci-infrastructure
 
     - id: gate
       shell: bash
