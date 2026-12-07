@@ -37,6 +37,7 @@ from typing import Any, Final, Literal, TypeAlias, TypeVar
 import click
 import yaml
 
+from . import action_pins
 from ._errors import CIError
 from ._github_api import (
     EXECUTION_HPC_ATOS,
@@ -210,7 +211,7 @@ def _render_doc(m: Manifest, doc: Mapping[str, Any]) -> str:
         for job in doc.get("jobs", {}).values():
             if job.get("runs-on") == SLIM_RUNNER:
                 job["runs-on"] = PUBLIC_RUNNER
-    return m.generated_header + GENERATED_HEADER + _dump_workflow(doc)
+    return action_pins.pin(m.generated_header + GENERATED_HEADER + _dump_workflow(doc))
 
 
 def _lane_label(lane: Execution) -> str:
@@ -2189,13 +2190,42 @@ def _write_or_check_path(out: Path, content: str | None, check: bool) -> tuple[b
     "for a coordinated change still on branches. Every repo reachable via deps and triggers needs a clone there.",
 )
 @click.option(
+    "--action-ref",
+    "action_ref",
+    default=None,
+    help="Pin ci-infrastructure's actions to this commit SHA ('main' leaves them unpinned). "
+    "Without it, the pin of the checked-in workflows is kept.",
+)
+@click.option(
+    "--keep-pin",
+    "keep_pin",
+    is_flag=True,
+    help="Keep the pin of the checked-in workflows; --action-ref only applies where there is none. Implied by --check.",
+)
+@click.option(
     "--print-ci-yml",
     "print_ci_yml",
     is_flag=True,
     help="Write nothing; print the ci.yml this manifest generates, e.g. to start a custom one from.",
 )
-def main(manifest_path: str, check: bool, fail_on_drift: bool, sibling_root: Path | None, print_ci_yml: bool) -> None:
-    _run(manifest_path, check, sibling_root, fail_on_drift=fail_on_drift, print_ci_yml=print_ci_yml)
+def main(
+    manifest_path: str,
+    check: bool,
+    fail_on_drift: bool,
+    sibling_root: Path | None,
+    action_ref: str | None,
+    keep_pin: bool,
+    print_ci_yml: bool,
+) -> None:
+    _run(
+        manifest_path,
+        check,
+        sibling_root,
+        fail_on_drift=fail_on_drift,
+        print_ci_yml=print_ci_yml,
+        action_ref=action_ref,
+        keep_pin=keep_pin,
+    )
 
 
 def _run(
@@ -2205,6 +2235,8 @@ def _run(
     *,
     fail_on_drift: bool = False,
     print_ci_yml: bool = False,
+    action_ref: str | None = None,
+    keep_pin: bool = False,
 ) -> None:
     if fail_on_drift and not check:
         raise CIError(
@@ -2224,13 +2256,23 @@ def _run(
         closures = compute_transitive_consumers(manifests)
         by_pkg = {m.package_name: m for m in manifests}
         by_repo = {m.repo: m for m in manifests}
-        if print_ci_yml:
-            from .ci_yml import render_ci_workflow
+        wf_dir = local.repo_root / ".github" / "workflows"
+        kept = action_pins.existing_pin(wf_dir / name for name in GENERATED_WORKFLOWS)
+        if check or keep_pin or action_ref is None:
+            ref = kept or action_ref or "main"
+        else:
+            ref = action_ref
+        token = action_pins.action_ref.set(action_pins.check_ref(ref))
+        try:
+            if print_ci_yml:
+                from .ci_yml import render_ci_workflow
 
-            click.echo(render_ci_workflow(local, by_repo), nl=False)
-            return
-        # Siblings only feed validation and the closure; render the local repo alone.
-        changed = _render_one_repo(local, by_pkg, by_repo, closures, check)
+                click.echo(render_ci_workflow(local, by_repo), nl=False)
+                return
+            # Siblings only feed validation and the closure; render the local repo alone.
+            changed = _render_one_repo(local, by_pkg, by_repo, closures, check)
+        finally:
+            action_pins.action_ref.reset(token)
     except SchemaError as e:
         raise CIError(str(e)) from e
 
