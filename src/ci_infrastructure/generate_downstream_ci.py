@@ -1289,10 +1289,10 @@ def resolve_consumer_refs(m: Manifest, by_repo: Mapping[str, Manifest]) -> dict[
 
 # GHA limits per top-level run, checked at generation time, per lane:
 #   1. 256 jobs; called workflows expand inside the orchestrator's run (220 keeps a margin).
-#   2. 4 nesting levels; the flat closure fixes our depth at 2.
-#   3. 20 distinct reusable workflows, i.e. consumer packages.
+#   2. 10 nesting levels; the flat closure fixes our depth at 2.
+#   3. 50 distinct reusable workflows, i.e. consumer packages.
 ORCHESTRATOR_MAX_TOTAL_JOBS: Final = 220
-ORCHESTRATOR_MAX_REUSABLE_WORKFLOWS: Final = 20
+ORCHESTRATOR_MAX_REUSABLE_WORKFLOWS: Final = 50
 
 
 def render_orchestrator_workflow(
