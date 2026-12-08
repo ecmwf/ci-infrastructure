@@ -131,3 +131,7 @@ labels = ["downstream-ci-not-needed"]
 [repos.earthkit-geo]
 mode = "pr"
 labels = ["downstream-ci-not-needed"]
+
+[repos.earthkit-data]
+mode = "pr"
+labels = ["downstream-ci-not-needed"]
