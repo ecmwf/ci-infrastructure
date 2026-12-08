@@ -30,6 +30,14 @@ title = "Regenerate downstream-CI workflows"
 [repos.mars-adsm]
 [repos.mars-server-bundle]
 [repos.mars-client-cpp]
+[repos.kronos]
+[repos.ecflow-light]
+[repos.infero]
+[repos.plume]
+[repos.plume-plugin-axe]
+[repos.plume-plugin-extreme-events]
+[repos.plume-plugin-wind-farm]
+[repos.hermes-server]
 
 [repos.odc]
 labels = ["downstream-ci-not-needed"]
@@ -129,5 +137,13 @@ mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.earthkit-geo]
+mode = "pr"
+labels = ["downstream-ci-not-needed"]
+
+[repos.qubed]
+mode = "pr"
+labels = ["downstream-ci-not-needed"]
+
+[repos.skinnywms]
 mode = "pr"
 labels = ["downstream-ci-not-needed"]
