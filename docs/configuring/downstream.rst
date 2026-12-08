@@ -39,8 +39,9 @@ A missing artifact is rebuilt unless that commit's ``CI`` was red:
 on the declared ref or sync branch through ``rebuild-request``,
 for any other commit, such as one under test, by re-running that commit's ``CI``.
 A fork's commit is never rebuilt.
-A consumer under test against an upstream commit passes that pin on with ``rebuild-request``,
-so a producer between the two is rebuilt against the same commit.
+A consumer passes the commits it resolved its deps at on with ``rebuild-request``,
+so a producer between the two is rebuilt against the same commits,
+also when only the consumer and an upstream share a sync branch.
 Only a run of the artifact's lane counts as in flight: ``CI``, or the ``cross-repo-trigger`` workflow of that lane.
 A run marks the artifacts it builds in the artifact store (``<artifact-name>.run-<run-id>``) once it has resolved its deps;
 a consumer waits for a run in flight only if the run marked the artifact it needs.
