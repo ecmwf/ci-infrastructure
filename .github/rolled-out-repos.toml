@@ -89,7 +89,7 @@ labels = ["downstream-ci-not-needed"]
 labels = ["downstream-ci-not-needed"]
 
 [repos.atlas-orca]
-labels = []
+labels = ["downstream-ci-not-needed"]
 
 [repos.eccodes-python]
 labels = ["downstream-ci-not-needed"]
