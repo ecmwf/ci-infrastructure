@@ -203,7 +203,7 @@ done
 echo "uniform: zlib, ncurses, OpenSSL, libuuid, libcurl, and OpenJPEG headers, git, ssh, gh, curl, wget, cmake, ninja, make, bison, flex, jq, unzip, bzip2, zstd, sudo, gpg, diffutils, procps"
 
 if [ "$mode" = image ]; then
-  ssh -G github.com | grep -qx "port 443" || fail "ssh to github.com does not go over port 443; see public-images/ssh"
+  [ "$(ssh -T -G github.com | awk '$1 == "port" { print $2 }')" = 443 ] || fail "ssh to github.com does not go over port 443; see public-images/ssh"
 fi
 
 if [ "$mode" = image ]; then
