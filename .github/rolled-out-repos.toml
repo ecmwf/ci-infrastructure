@@ -30,12 +30,31 @@ title = "Regenerate downstream-CI workflows"
 [repos.mars-adsm]
 [repos.mars-server-bundle]
 [repos.mars-client-cpp]
-
+[repos.kronos]
+[repos.ecflow-light]
+[repos.infero]
+[repos.hermes-server]
+[repos.qubed]
+[repos.skinnywms]
 [repos.odc]
-labels = ["downstream-ci-not-needed"]
-
 [repos.zfdb]
-labels = ["downstream-ci-not-needed"]
+[repos.conflator]
+[repos.covjsonkit]
+[repos.earthkit-time]
+[repos.earthkit-utils]
+[repos.findlibs]
+[repos.hyve]
+[repos.multiurl]
+[repos.thermofeel]
+[repos.troika]
+[repos.atlas-orca]
+[repos.eccodes-python]
+[repos.pyodc]
+[repos.polytope]
+[repos.cfgrib]
+[repos.pdbufr]
+[repos.earthkit-geo]
+[repos.earthkit-data]
 
 [repos.anemoi-utils]
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
@@ -60,54 +79,3 @@ title = "chore: Regenerate downstream-CI workflows"
 [repos.anemoi-core]
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed", "expensive-tests-not-needed"]
 title = "chore: Regenerate downstream-CI workflows"
-
-[repos.conflator]
-labels = ["downstream-ci-not-needed"]
-
-[repos.covjsonkit]
-labels = ["downstream-ci-not-needed"]
-
-[repos.earthkit-time]
-labels = ["downstream-ci-not-needed"]
-
-[repos.earthkit-utils]
-labels = ["downstream-ci-not-needed"]
-
-[repos.findlibs]
-labels = ["downstream-ci-not-needed"]
-
-[repos.hyve]
-labels = ["downstream-ci-not-needed"]
-
-[repos.multiurl]
-labels = ["downstream-ci-not-needed"]
-
-[repos.thermofeel]
-labels = ["downstream-ci-not-needed"]
-
-[repos.troika]
-labels = ["downstream-ci-not-needed"]
-
-[repos.atlas-orca]
-labels = ["downstream-ci-not-needed"]
-
-[repos.eccodes-python]
-labels = ["downstream-ci-not-needed"]
-
-[repos.pyodc]
-labels = ["downstream-ci-not-needed"]
-
-[repos.polytope]
-labels = ["downstream-ci-not-needed"]
-
-[repos.cfgrib]
-labels = ["downstream-ci-not-needed"]
-
-[repos.pdbufr]
-labels = ["downstream-ci-not-needed"]
-
-[repos.earthkit-geo]
-labels = ["downstream-ci-not-needed"]
-
-[repos.earthkit-data]
-labels = ["downstream-ci-not-needed"]
