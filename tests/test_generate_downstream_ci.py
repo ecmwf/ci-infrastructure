@@ -916,7 +916,7 @@ def _build_checkouts(tmp_path: Path, lane: Execution) -> list[dict[str, Any]]:
         step["with"]
         for job in doc["jobs"].values()
         for step in job.get("steps", [])
-        if step.get("uses") == "actions/checkout@v6" and "needs.resolve" in str(step["with"].get("ref"))
+        if str(step.get("uses", "")).startswith("actions/checkout@") and "needs.resolve" in str(step["with"].get("ref"))
     ]
 
 
@@ -2645,7 +2645,7 @@ def test_consumer_takes_the_downstream_runners_resolve_or_resolves_itself(tmp_pa
     assert test["if"].startswith("${{ !failure() && !cancelled() && (")
     assert test["if"].endswith(" && needs.b__build.result == 'success' }}")
     assert test["strategy"]["matrix"] == "${{ fromJSON(inputs.resolved || needs.resolve.outputs.json)['test'] }}"
-    checkout = next(s for s in test["steps"] if s.get("uses") == "actions/checkout@v6")
+    checkout = next(s for s in test["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
     assert checkout["with"]["ref"] == "${{ inputs.resolved-ref || needs.resolve.outputs.ref }}"
 
 

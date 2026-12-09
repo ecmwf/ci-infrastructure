@@ -64,15 +64,43 @@ runs:
           echo "::warning title=check-run::'$HEAD_REPO' is not a repository of $OWNER; no check runs."
         fi
 
+    # inline: mint-token
+    #   id: mint
+    #   if: steps.repo.outputs.name != ''
+    #   continue-on-error: true
+    #   with:
+    #     client-id: ${{ inputs.client-id }}
+    #     private-key: ${{ inputs.private-key }}
+    #     repositories: ${{ steps.repo.outputs.name }}
+    #     permissions: checks:write
+    - id: mint--check
+      if: steps.repo.outputs.name != ''
+      continue-on-error: true
+      shell: bash
+      env:
+        OWNER: ${{ github.repository_owner }}
+        REPOSITORIES: ${{ steps.repo.outputs.name }}
+        PERMISSIONS: checks:write
+      run: |
+        d="$GITHUB_ACTION_PATH/../mint-token"
+        [ -f "$d/check.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../mint-token"
+        bash "$d/check.sh"
     - id: mint
       if: steps.repo.outputs.name != ''
       continue-on-error: true
-      uses: ecmwf/ci-infrastructure/actions/mint-token@main
+      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
       with:
         client-id: ${{ inputs.client-id }}
         private-key: ${{ inputs.private-key }}
-        repositories: ${{ steps.repo.outputs.name }}
-        permissions: checks:write
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ steps.mint--check.outputs.repositories }}
+        permission-actions: ${{ steps.mint--check.outputs.actions }}
+        permission-administration: ${{ steps.mint--check.outputs.administration }}
+        permission-checks: ${{ steps.mint--check.outputs.checks }}
+        permission-contents: ${{ steps.mint--check.outputs.contents }}
+        permission-issues: ${{ steps.mint--check.outputs.issues }}
+        permission-pull-requests: ${{ steps.mint--check.outputs.pull-requests }}
+    # end inline: mint-token
 
     - id: start
       if: inputs.phase == 'start' && steps.mint.outputs.token != ''
