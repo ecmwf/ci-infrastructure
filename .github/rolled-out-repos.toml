@@ -36,9 +36,7 @@ title = "Regenerate downstream-CI workflows"
 [repos.hermes-server]
 [repos.qubed]
 [repos.skinnywms]
-
 [repos.odc]
-labels = ["downstream-ci-not-needed"]
 
 [repos.zfdb]
 labels = ["downstream-ci-not-needed"]
