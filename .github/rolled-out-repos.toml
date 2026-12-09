@@ -34,6 +34,8 @@ title = "Regenerate downstream-CI workflows"
 [repos.ecflow-light]
 [repos.infero]
 [repos.hermes-server]
+[repos.qubed]
+[repos.skinnywms]
 
 [repos.odc]
 labels = ["downstream-ci-not-needed"]
@@ -133,13 +135,5 @@ mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.earthkit-geo]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.qubed]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.skinnywms]
 mode = "pr"
 labels = ["downstream-ci-not-needed"]
