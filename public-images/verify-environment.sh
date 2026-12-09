@@ -203,7 +203,8 @@ done
 echo "uniform: zlib, ncurses, OpenSSL, libuuid, libcurl, and OpenJPEG headers, git, ssh, gh, curl, wget, cmake, ninja, make, bison, flex, jq, unzip, bzip2, zstd, sudo, gpg, diffutils, procps"
 
 if [ "$mode" = image ]; then
-  ssh -G github.com | grep -qx "port 443" || fail "ssh to github.com does not go over port 443; see public-images/ssh"
+  # Not grep -q: older ssh gets SIGPIPE when grep exits early, and pipefail fails the check.
+  ssh -G github.com 2>/dev/null | grep -x "port 443" >/dev/null || fail "ssh to github.com does not go over port 443; see public-images/ssh"
 fi
 
 if [ "$mode" = image ]; then
