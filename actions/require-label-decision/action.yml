@@ -6,8 +6,8 @@ name: Require a label decision before merge
 description: >
   Post a commit status that stays pending until the PR carries exactly one
   level label, `<label>:all` or `<label>:<n>` (run), or `opt-out-label` (skip);
-  with `levels: false` the bare `<label>` runs instead. Run wins over the opt-out. Any other use of `<label>` fails the
-  status. Make `context` a required check. Payload-only, so safe under
+  with `levels: false` the bare `<label>` runs instead. A level label together with the opt-out, or any other use of
+  `<label>`, fails the status. Make `context` a required check. Payload-only, so safe under
   pull_request_target.
 
 inputs:
@@ -124,8 +124,7 @@ runs:
         if [ "${#found[@]}" -eq 0 ]; then
           if has_label "$OPT_OUT_INPUT"; then decision=skip; else decision=undecided; fi
         elif [ "${#found[@]}" -eq 1 ] && valid; then
-          decision=run
-          has_label "$OPT_OUT_INPUT" && echo "::warning title=Label gate::both '${found[0]}' and '$OPT_OUT_INPUT' are set; treating this as '${found[0]}'."
+          if has_label "$OPT_OUT_INPUT"; then decision=conflict; else decision=run; fi
         else
           decision=conflict
         fi
@@ -145,7 +144,7 @@ runs:
             ;;
           conflict)
             state=failure
-            description="Set exactly one of $want"
+            description="Set exactly one of $want or '$OPT_OUT_INPUT'"
             ;;
           exempt)
             state=success

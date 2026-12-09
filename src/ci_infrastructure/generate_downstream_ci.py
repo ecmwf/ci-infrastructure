@@ -1289,10 +1289,10 @@ def resolve_consumer_refs(m: Manifest, by_repo: Mapping[str, Manifest]) -> dict[
 
 # GHA limits per top-level run, checked at generation time, per lane:
 #   1. 256 jobs; called workflows expand inside the orchestrator's run (220 keeps a margin).
-#   2. 4 nesting levels; the flat closure fixes our depth at 2.
-#   3. 20 distinct reusable workflows, i.e. consumer packages.
+#   2. 10 nesting levels; the flat closure fixes our depth at 2.
+#   3. 50 distinct reusable workflows, i.e. consumer packages.
 ORCHESTRATOR_MAX_TOTAL_JOBS: Final = 220
-ORCHESTRATOR_MAX_REUSABLE_WORKFLOWS: Final = 20
+ORCHESTRATOR_MAX_REUSABLE_WORKFLOWS: Final = 50
 
 
 def render_orchestrator_workflow(
@@ -1615,7 +1615,7 @@ def _require_approval(jobs: dict[str, Any]) -> dict[str, Any]:
     ordered: dict[str, Any] = {
         _APPROVAL_JOB_ID: {
             "runs-on": SLIM_RUNNER,
-            "permissions": {"pull-requests": "write"},
+            "permissions": {"contents": "read"},
             "steps": [{"uses": "ecmwf/ci-infrastructure/actions/require-ci-approval@main"}],
         }
     }
@@ -2290,7 +2290,7 @@ def render_fork_workflow(m: Manifest) -> str | None:
         # pull_request_target: the workflow files are the base branch's, never the fork's.
         "on": {"pull_request_target": {"types": ["opened", "synchronize", "reopened"]}},
         # statuses: ci.yml's ci-result job posts the required `ci-result` onto the fork's commit.
-        "permissions": {"contents": "read", "pull-requests": "write", "statuses": "write"},
+        "permissions": {"contents": "read", "pull-requests": "read", "statuses": "write"},
         "jobs": {
             "ci": {
                 # Fails at ci.yml's gate until a maintainer re-runs it, approving its commit.

@@ -317,6 +317,24 @@ def cancel_job(
 
 #: A run id becomes a path segment, so no separators or shell metacharacters.
 _SAFE_RUN_ID: Final = re.compile(r"^[A-Za-z0-9._-]+$")
+_ENV_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def parse_job_env(lines: str) -> dict[str, str]:
+    """``KEY=VALUE`` lines for the job. A value is exported in double quotes, so ``$VAR`` expands on the cluster."""
+    env: dict[str, str] = {}
+    for line in lines.splitlines():
+        if not line.strip():
+            continue
+        name, sep, value = line.strip().partition("=")
+        if not sep or not _ENV_NAME.fullmatch(name):
+            raise CIError(f"--env line {line!r} is not KEY=VALUE with KEY a shell variable name")
+        if name.startswith("CI_"):
+            raise CIError(f"--env {name}: CI_* names are set by the job wrapper")
+        if any(c in value for c in '"\\`'):
+            raise CIError(f'--env {name}: the value may not contain ", \\ or `')
+        env[name] = value
+    return env
 
 
 #: Swept at maxdepth 1 by age. "transfer-e2e" holds smoke-test-hpc.yml's trees.
@@ -562,6 +580,7 @@ def render(job_script: str, matrix_leg: str, artifact_name: str) -> None:
     help="The matrix leg as JSON; the render context for a .j2 job-script. Ignored for any other recipe.",
 )
 @click.option("--cmake-prefix-path", "cmake_prefix_path", default="", help="Resolved dependency prefixes")
+@click.option("--env", "job_env", default="", help="KEY=VALUE lines exported in the job; $VAR expands on the cluster")
 @click.option(
     "--sccache-binary",
     "sccache_binary",
@@ -590,10 +609,12 @@ def submit_wait(
     tar_dir: str,
     matrix_leg: str,
     cmake_prefix_path: str,
+    job_env: str,
     sccache_binary: str,
     dryrun: bool,
     no_publish: bool,
 ) -> None:
+    env = parse_job_env(job_env)
     if run_id and not _SAFE_RUN_ID.fullmatch(run_id):
         raise CIError(
             f"--run-id {run_id!r} is not a safe path segment (expected {_SAFE_RUN_ID.pattern}). "
@@ -647,6 +668,7 @@ def submit_wait(
         staging_dir=paths.staging if ships_source else None,
         run_id=run_id if ships_source else None,
         marker_wait_timeout=marker_wait_timeout,
+        env=env,
         packages=list(packages),
         path_dirs=path_dirs,
         dep_env=dep_env,

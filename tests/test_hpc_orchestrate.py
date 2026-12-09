@@ -11,6 +11,7 @@ import os
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 from typing import Any, Final
 
 import pytest
@@ -686,3 +687,37 @@ def test_cancel_stops_the_submitter_then_cancels_the_job_by_name(monkeypatch: py
     )
     assert result.exit_code == 0, result.output
     assert calls == [("stop", "art"), ("cancel", 42, "/scratch/ci/hpc-jobs/art.out")]
+
+
+def test_parse_job_env_keeps_values_verbatim() -> None:
+    assert orch.parse_job_env("A=1\n\n  PREFIX=$HPCPERM/x=y  \n") == {"A": "1", "PREFIX": "$HPCPERM/x=y"}
+    assert orch.parse_job_env("") == {}
+
+
+@pytest.mark.parametrize("bad", ["NOEQUALS", "1A=x", "A B=x", "CI_INSTALL_PREFIX=/x", 'A="x"', "A=`id`", "A=x\\y"])
+def test_parse_job_env_rejects(bad: str) -> None:
+    with pytest.raises(CIError):
+        orch.parse_job_env(bad)
+
+
+def test_submit_wait_exports_env_in_the_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "build.sh").write_text("#!/bin/bash\necho hi\n")
+    monkeypatch.setattr(orch, "load_site", lambda *_a, **_kw: SimpleNamespace(_connection=None))
+    monkeypatch.setattr(orch, "_resolve_reported", lambda _what, _conn, path: path)
+    rendered: list[str] = []
+
+    def stop(script_path: Path, text: str) -> None:
+        rendered.append(text)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(orch, "write_job_script", stop)
+    result = CliRunner().invoke(
+        orch.submit_wait,
+        [
+            *("--site", "hpc-batch", "--job-script", str(tmp_path / "build.sh"), "--artifact-name", "art"),
+            *("--remote-work-dir", "/scratch/ci", "--local-install-path", str(tmp_path / "install")),
+            *("--tar-dir", str(tmp_path / "tars"), "--dryrun", "--env", "PREFIX=$HPCPERM/apps"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert 'export PREFIX="$HPCPERM/apps"' in rendered[0]

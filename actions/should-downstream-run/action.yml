@@ -8,7 +8,7 @@ description: >
   level label of the open PR for `sha`, `<label>:all` or `<label>:<n>`, into
   `run` and `depth`; a commit with no open PR (a push, e.g. a merge) does not run,
   nor does a scheduled CI run.
-  Fails unless the PR carries at most one, valid level label. A dispatch passes
+  Fails unless the PR carries at most one, valid level label, and not together with `opt-out-label`. A dispatch passes
   `level` instead; a fork's PR, which `sha` does not find, comes as `pull-request`.
   With `require-label`, a pull request without that label does not run either,
   e.g. the HPC lane without run-hpc-ci, whose CI built no HPC artifacts.
@@ -168,6 +168,10 @@ runs:
           elif [ "${#found[@]}" -eq 0 ]; then
             run=false
             why="no '$LABEL_INPUT:all' or '$LABEL_INPUT:<n>' label; skipping"
+          elif [ "${#found[@]}" -eq 1 ] && [ -n "${OPT_OUT_INPUT:-}" ] &&
+               jq -e --arg l "$OPT_OUT_INPUT" '[.[] | select(.state == "open") | .labels[].name] | index($l)' "$pulls" >/dev/null; then
+            echo "::error title=Label gate::'${found[0]}' and '$OPT_OUT_INPUT' contradict each other; remove one." >&2
+            exit 1
           elif [ "${#found[@]}" -eq 1 ] && [ "$level" != "${found[0]}" ] &&
                { [ "$level" = all ] || [[ "$level" =~ ^[1-9][0-9]*$ ]]; }; then
             run=true

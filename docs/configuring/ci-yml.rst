@@ -257,8 +257,6 @@ For that, ``ci.yml`` needs three changes:
        # A fork's own pull_request run does nothing; ci-fork.yml runs this workflow instead.
        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
        runs-on: ubuntu-latest
-       permissions:
-         pull-requests: write
        steps:
          - uses: ecmwf/ci-infrastructure/actions/require-ci-approval@main
 
