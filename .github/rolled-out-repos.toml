@@ -35,103 +35,79 @@ title = "Regenerate downstream-CI workflows"
 labels = ["downstream-ci-not-needed"]
 
 [repos.zfdb]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.anemoi-utils]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
 title = "chore: Regenerate downstream-CI workflows"
 
 [repos.anemoi-transform]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
 title = "chore: Regenerate downstream-CI workflows"
 
 [repos.anemoi-datasets]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
 title = "chore: Regenerate downstream-CI workflows"
 
 [repos.anemoi-inference]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
 title = "chore: Regenerate downstream-CI workflows"
 
 [repos.anemoi-plugins]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
 title = "chore: Regenerate downstream-CI workflows"
 
 [repos.anemoi-core]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed", "expensive-tests-not-needed"]
 title = "chore: Regenerate downstream-CI workflows"
 
 [repos.conflator]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.covjsonkit]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.earthkit-time]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.earthkit-utils]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.findlibs]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.hyve]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.multiurl]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.thermofeel]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.troika]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.atlas-orca]
-mode = "pr"
 labels = []
 
 [repos.eccodes-python]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.pyodc]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.polytope]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.cfgrib]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.pdbufr]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.earthkit-geo]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
 
 [repos.earthkit-data]
-mode = "pr"
 labels = ["downstream-ci-not-needed"]
