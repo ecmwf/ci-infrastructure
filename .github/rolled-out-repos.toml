@@ -106,7 +106,7 @@ labels = ["downstream-ci-not-needed"]
 
 [repos.atlas-orca]
 mode = "pr"
-labels = []
+labels = ["downstream-ci-not-needed"]
 
 [repos.eccodes-python]
 mode = "pr"
