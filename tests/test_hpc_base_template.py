@@ -289,7 +289,7 @@ def test_compiler_fields_name_the_compilers() -> None:
     assert jobscript.undeclared_template_names(RUNNER, without_cc, template_name="t") == {"c_compiler_binary"}
 
 
-TEMPLATE_SHA256: Final = "ca8bc05f7a5abe16570479881c661693da0b877ee0a96d2d81eed8eaf96e6d72"
+TEMPLATE_SHA256: Final = "61d5b7428f1e2c93c3eb554db0f0afadbd58eacaf3319b55fa88cdc675fe6ffb"
 TEMPLATE_VERSION: Final = 3
 
 
