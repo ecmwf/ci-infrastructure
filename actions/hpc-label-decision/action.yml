@@ -11,7 +11,8 @@ description: >
   completion. Also set the status `context`: success with `opt-out-label` alone,
   and the HPC result once the legs ran; with neither label nothing is posted.
   Does nothing for a CI run without an hpc-gate job, or for a commit
-  that is no longer the head. Reads the labels and runs live, not from code of
+  that is no longer the head. With `disabled`, only posts `context` as success.
+  Reads the labels and runs live, not from code of
   the pull request. Needs bash, jq and gh.
 
 inputs:
@@ -27,6 +28,10 @@ inputs:
     description: 'Commit status context the HPC legs report under.'
     required: false
     default: 'ci-result/hpc-atos'
+  disabled:
+    description: "'true' when the HPC legs are switched off, as in hpc-gate."
+    required: false
+    default: ''
   ci-workflow:
     description: 'File name of the CI workflow.'
     required: false
@@ -65,6 +70,7 @@ runs:
         LABEL_INPUT: ${{ inputs.label }}
         OPT_OUT_INPUT: ${{ inputs.opt-out-label }}
         CONTEXT_INPUT: ${{ inputs.context }}
+        DISABLED_INPUT: ${{ inputs.disabled }}
         CI_WORKFLOW_INPUT: ${{ inputs.ci-workflow }}
         FORK_CI_WORKFLOW_INPUT: ${{ inputs.fork-ci-workflow }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -119,6 +125,12 @@ runs:
         head_repo="$(jq -r '.head.repo.full_name // ""' "$tmp/hpc-pr.json")"
         if [ "$(jq -r '.state' "$tmp/hpc-pr.json")" != open ] || { [ -n "$run_sha" ] && [ "$run_sha" != "$sha" ]; }; then
           echo "#${pr} is closed or has moved on from that commit; nothing to do"
+          exit 0
+        fi
+        if [ "${DISABLED_INPUT:-}" = true ]; then
+          gh api -X POST "/repos/${repo}/statuses/${sha}" -f state=success -f context="$CONTEXT_INPUT" \
+            -f target_url="$RUN_URL" -f description="HPC legs disabled" >/dev/null
+          echo "$CONTEXT_INPUT: success, HPC legs disabled"
           exit 0
         fi
         labels="$(jq -r '.labels[].name' "$tmp/hpc-pr.json")"
