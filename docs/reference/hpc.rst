@@ -138,7 +138,7 @@ and consists of these blocks:
    * - ``cmake_args``
      - empty, inside ``configure``; every line ends in ``\``
    * - ``build``
-     - ``cmake --build "$build" --parallel "$jobs"``
+     - ``cmake --build "$build" --parallel "$jobs"``, which keeps going past errors (``-k 0`` for Ninja, ``-k`` for Make)
    * - ``test``
      - ``ctest`` with ``ctest_args``, else ``-j "$test_jobs"``; skipped if ``tests`` is false
    * - ``install``

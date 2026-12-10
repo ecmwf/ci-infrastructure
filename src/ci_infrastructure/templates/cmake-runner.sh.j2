@@ -45,7 +45,14 @@ cmake --preset {{ (options or "ci") | sh }} -S "$CI_SOURCE_DIR" -B "$build" $gen
 
 echo "ci-stage: build"
 {% block build %}
-cmake --build "$build" --parallel "$jobs"
+# Keep going past errors, so one run reports every broken target.
+case "$(sed -n 's/^CMAKE_GENERATOR:INTERNAL=//p' "$build/CMakeCache.txt")" in
+  Ninja*) keep_going="-k 0" ;;
+  *Makefiles) keep_going="-k" ;;
+  *) keep_going="" ;;
+esac
+# shellcheck disable=SC2086
+cmake --build "$build" --parallel "$jobs" -- $keep_going
 {% endblock %}
 
 {% if tests %}
