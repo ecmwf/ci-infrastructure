@@ -1570,6 +1570,8 @@ def _consumer_levels(consumer_deps: Mapping[str, set[str]]) -> dict[str, int]:
 _GATE_JOB_ID: Final = "label-gate"
 HPC_LABEL: Final = "run-hpc-ci"
 HPC_OPT_OUT_LABEL: Final = "hpc-ci-not-needed"
+# Switches every repo's HPC legs off and their required status green, e.g. while the HPC is unreachable.
+HPC_DISABLED: Final = "${{ vars.HPC_CI_DISABLED }}"
 # Index syntax, not `needs.label-gate`: a hyphen in a context path parses as minus.
 _GATE_PASSED: Final = f"needs['{_GATE_JOB_ID}'].outputs.run == 'true'"
 _GATE_DEPTH: Final = f"needs['{_GATE_JOB_ID}'].outputs.depth"
@@ -2348,6 +2350,7 @@ def render_hpc_label_workflow(m: Manifest) -> str | None:
     with_: dict[str, str] = {
         "client-id": "${{ vars.CI_DISPATCHER_APP_CLIENT_ID }}",
         "app-private-key": "${{ secrets.CI_DISPATCHER_APP_PRIVATE_KEY }}",
+        "disabled": HPC_DISABLED,
     }
     if m.fork_pull_requests:
         with_["fork-ci-workflow"] = FORK_CI_WORKFLOW

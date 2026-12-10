@@ -40,6 +40,7 @@ def _run(
     live: tuple[str, ...] = (),
     event: str = "pull_request",
     gh_fails: bool = False,
+    disabled: str = "",
 ) -> Result:
     event_file = tmp_path / "event.json"
     event_file.write_text(json.dumps(payload))
@@ -56,6 +57,10 @@ def _run(
         **os.environ,
         "PATH": f"{stub_gh(tmp_path, gh)}:{os.environ['PATH']}",
         "LABEL_INPUT": LABEL,
+        "DISABLED_INPUT": disabled,
+        "CONTEXT_INPUT": "ci-result/hpc-atos",
+        "RUN_URL": "https://example.invalid/run",
+        "GITHUB_SHA": "merge-sha",
         "GITHUB_OUTPUT": str(outputs),
         "GITHUB_EVENT_PATH": str(event_file),
         "GITHUB_EVENT_NAME": event,
@@ -96,3 +101,33 @@ def test_failed_label_lookup_fails(tmp_path: Path) -> None:
     r = _run(tmp_path, _pr(), (LABEL,), gh_fails=True)
     assert (r.code, r.run) == (1, None)
     assert "could not read the labels of #42" in r.out
+
+
+_OWN_PR: Final = {"pull_request": {"number": 42, "head": {"sha": "head-sha", "repo": {"full_name": REPO}}}}
+
+
+@pytest.mark.parametrize(
+    ("payload", "event", "sha"),
+    [
+        (
+            {"pull_request": {"number": 42, "head": {"sha": "head-sha", "repo": {"full_name": REPO}}}},
+            "pull_request",
+            "head-sha",
+        ),
+        ({}, "push", "merge-sha"),
+    ],
+)
+def test_disabled_skips_the_legs_and_posts_success(
+    tmp_path: Path, payload: dict[str, Any], event: str, sha: str
+) -> None:
+    r = _run(tmp_path, payload, (LABEL,), event, disabled="true")
+    assert (r.code, r.run) == (0, "false"), r.out
+    (post,) = r.calls
+    assert f"/repos/{REPO}/statuses/{sha}" in post
+    assert {"state=success", "context=ci-result/hpc-atos", "description=HPC legs disabled"} <= set(post)
+
+
+def test_disabled_leaves_a_forks_own_run_to_ci_fork(tmp_path: Path) -> None:
+    payload = {"pull_request": {"number": 42, "head": {"sha": "head-sha", "repo": {"full_name": "someone/eckit"}}}}
+    r = _run(tmp_path, payload, disabled="true")
+    assert (r.code, r.run, r.calls) == (0, "false", []), r.out
