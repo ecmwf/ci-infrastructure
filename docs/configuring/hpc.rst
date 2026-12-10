@@ -147,6 +147,6 @@ The blocks, the fields a template may use and their defaults are in :doc:`../ref
 On a pull request the HPC legs run only with the label ``run-hpc-ci``, unless ``hpc-ci-not-needed`` waives them, and report their own required status;
 see :doc:`ci-yml` for the jobs this takes.
 
-While the HPC is unreachable, the organisation variable ``HPC_CI_DISABLED`` set to ``true`` switches the HPC legs of every repository off:
+While the HPC is unreachable, the organisation variable ``HPC_CI_ENABLED`` set to ``false`` switches the HPC legs of every repository off:
 :action:`hpc-gate` skips them and posts ``ci-result/hpc-atos`` as success, whatever the labels.
-Delete the variable to switch them back on.
+Set it to ``true``, or delete it, to switch them back on.

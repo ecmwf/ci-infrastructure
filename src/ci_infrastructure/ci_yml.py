@@ -16,7 +16,7 @@ from typing import Any, Final
 
 from ._github_api import EXECUTION_HPC_ATOS
 from .generate_downstream_ci import (
-    HPC_DISABLED,
+    HPC_ENABLED,
     PACKAGE_RUNNER,
     REBUILD_JOB_ID,
     SLIM_RUNNER,
@@ -255,7 +255,7 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
             "runs-on": SLIM_RUNNER,
             "permissions": {"pull-requests": "read", "statuses": "write"},
             "outputs": {"run": "${{ steps.gate.outputs.run }}"},
-            "steps": [{"id": "gate", "uses": f"{_ACTIONS}/hpc-gate@main", "with": {"disabled": HPC_DISABLED}}],
+            "steps": [{"id": "gate", "uses": f"{_ACTIONS}/hpc-gate@main", "with": {"enabled": HPC_ENABLED}}],
         }
         for k in hpc_kinds:
             if k not in waited:

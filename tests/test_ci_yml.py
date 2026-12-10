@@ -197,7 +197,7 @@ def test_hpc_kinds_wait_behind_the_hpc_gate(tmp_path: Path) -> None:
     assert jobs["build-hpc"]["if"] == jobs["wait-build-hpc"]["if"] == "needs.hpc-gate.outputs.run == 'true'"
     assert jobs["collect-result-hpc"]["needs"] == ["ci-approval", "hpc-gate", "wait-build-hpc", "build-hpc"]
     assert jobs["hpc-gate"]["permissions"] == {"pull-requests": "read", "statuses": "write"}
-    assert jobs["hpc-gate"]["steps"][0]["with"] == {"disabled": "${{ vars.HPC_CI_DISABLED }}"}
+    assert jobs["hpc-gate"]["steps"][0]["with"] == {"enabled": "${{ vars.HPC_CI_ENABLED }}"}
     assert "build-hpc" not in jobs["ci-result"]["needs"]
     names = [s.get("name") for s in jobs["build-hpc"]["steps"]]
     assert names.index("Print dependency table") < names.index("Build on HPC")

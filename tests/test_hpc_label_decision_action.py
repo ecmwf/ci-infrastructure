@@ -62,7 +62,7 @@ def _run(
     run: dict[str, Any] | None = None,
     jobs: list[dict[str, Any]] | None = None,
     run_id: str = "5",
-    disabled: str = "",
+    enabled: str = "",
 ) -> Result:
     files = {
         "event": payload if payload is not None else {"pull_request": {"number": 42}},
@@ -96,7 +96,7 @@ def _run(
         "LABEL_INPUT": LABEL,
         "OPT_OUT_INPUT": OPT_OUT,
         "CONTEXT_INPUT": CONTEXT,
-        "DISABLED_INPUT": disabled,
+        "ENABLED_INPUT": enabled,
         "CI_WORKFLOW_INPUT": "ci.yml",
         "FORK_CI_WORKFLOW_INPUT": "ci-fork.yml",
         "RUN_URL": "https://example.invalid/run",
@@ -155,8 +155,8 @@ def test_the_result_of_legs_that_ran_stands(tmp_path: Path, labels: tuple[str, .
 
 
 @pytest.mark.parametrize("labels", [(), (LABEL,), (OPT_OUT,)])
-def test_disabled_posts_success_whatever_the_labels(tmp_path: Path, labels: tuple[str, ...]) -> None:
-    r = _run(tmp_path, labels, jobs=_jobs(collect="failure"), disabled="true")
+def test_not_enabled_posts_success_whatever_the_labels(tmp_path: Path, labels: tuple[str, ...]) -> None:
+    r = _run(tmp_path, labels, jobs=_jobs(collect="failure"), enabled="false")
     assert (r.code, r.reruns) == (0, []), r.out
     assert r.status() == ("success", "HPC legs disabled", "https://example.invalid/run")
 

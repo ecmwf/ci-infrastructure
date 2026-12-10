@@ -2494,7 +2494,7 @@ def test_hpc_legs_come_with_the_hpc_label_workflow(tmp_path: Path, monkeypatch: 
     assert step["with"] == {
         "client-id": "${{ vars.CI_DISPATCHER_APP_CLIENT_ID }}",
         "app-private-key": "${{ secrets.CI_DISPATCHER_APP_PRIVATE_KEY }}",
-        "disabled": "${{ vars.HPC_CI_DISABLED }}",
+        "enabled": "${{ vars.HPC_CI_ENABLED }}",
     }
     assert check_ci_approval.check(path) == []
 
