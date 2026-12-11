@@ -795,6 +795,13 @@ def test_build_leg_token_is_scoped_and_not_left_for_the_job_script(tmp_path: Pat
         assert "CI_REPORTER_APP" not in str(steps), jid
 
 
+def test_resolve_token_reads_pull_requests(tmp_path: Path) -> None:
+    _make_chain_abc(tmp_path)
+    doc = yaml.safe_load(_consumer(tmp_path, "c"))
+    [mint] = [s for s in doc["jobs"]["resolve"]["steps"] if s.get("id") == "mint"]
+    assert mint["with"]["permissions"] == "contents:read actions:read pull-requests:read"
+
+
 def test_workflow_uses_pick_ref(tmp_path: Path) -> None:
     _make_chain_abc(tmp_path)
     yaml = _consumer(tmp_path, "c")
