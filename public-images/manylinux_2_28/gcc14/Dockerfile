@@ -94,3 +94,4 @@ ENV CI_IMAGE_NAME=${IMAGE_NAME} \
 
 # to get around the tests
 RUN ln -sf /opt/rh/gcc-toolset-14/root/usr/bin/gcc /usr/local/bin/gcc-14
+RUN ln -sf /opt/rh/gcc-toolset-14/root/usr/bin/g++ /usr/local/bin/g++-14
