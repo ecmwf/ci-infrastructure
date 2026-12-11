@@ -875,6 +875,13 @@ def _reader_mint_step(repos: Sequence[str] | str) -> Step:
     }
 
 
+def _resolver_mint_step(repos: Sequence[str] | str) -> Step:
+    """Also pull-requests:read, to tell whether a sync/ or feature/ branch has an open pull request."""
+    step = _reader_mint_step(repos)
+    step["with"]["permissions"] += " pull-requests:read"
+    return step
+
+
 def _git_read_mint_step(m: Manifest) -> Step:
     """A second reader token, on `git-read` alone, for the job script."""
     step = _reader_mint_step(m.git_read)
@@ -933,7 +940,7 @@ def _resolve_job(m: Manifest, runnable: Sequence[str], cross: Sequence[JobRef], 
             "dispatch-plans": "${{ steps.r.outputs.dispatch-plans }}",
         },
         "steps": [
-            _reader_mint_step(repos),
+            _resolver_mint_step(repos),
             {
                 "id": "pick",
                 "uses": "ecmwf/ci-infrastructure/actions/pick-ref@main",
@@ -1789,7 +1796,7 @@ def _orchestrator_resolve_job(
     Dispatched consumers get the pins only.
     """
     steps: list[Step] = [
-        _reader_mint_step(repos),
+        _resolver_mint_step(repos),
         {
             "name": "Pin the commits the upstream's CI resolved",
             "env": {
