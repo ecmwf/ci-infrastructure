@@ -876,7 +876,7 @@ def _reader_mint_step(repos: Sequence[str] | str) -> Step:
 
 
 def _resolver_mint_step(repos: Sequence[str] | str) -> Step:
-    """Also pull-requests:read: a sync/ or feature/ branch counts only with an open pull request."""
+    """Also pull-requests:read, to tell whether a sync/ or feature/ branch has an open pull request."""
     step = _reader_mint_step(repos)
     step["with"]["permissions"] += " pull-requests:read"
     return step
