@@ -91,3 +91,6 @@ ENV CI_IMAGE_NAME=${IMAGE_NAME} \
     CI_IMAGE_TAG=${IMAGE_TAG} \
     CI_IMAGE_CREATED=${IMAGE_CREATED} \
     CI_IMAGE_DOCKERFILE_URL=${IMAGE_DOCKERFILE_URL}
+
+# to get around the tests
+RUN ln -sf /opt/rh/gcc-toolset-14/root/usr/bin/gcc /usr/local/bin/gcc-14
