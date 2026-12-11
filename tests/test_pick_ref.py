@@ -17,7 +17,6 @@ FALLBACK = "develop"
 
 
 def _run(tmp_path: Path, branch: str, *, open_prs: int | None) -> tuple[str, list[str]]:
-    """`open_prs=None`: the API call fails."""
     gh_log = tmp_path / "gh-calls.log"
     reply = "exit 1" if open_prs is None else f"echo {open_prs}"
     bindir = stub_gh(tmp_path, f'echo "$*" >> {gh_log}\n{reply}')
@@ -35,6 +34,10 @@ def _run(tmp_path: Path, branch: str, *, open_prs: int | None) -> tuple[str, lis
     proc = subprocess.run(
         ["bash", "-c", action_run_body("pick-ref")], env=env, capture_output=True, text=True, check=False
     )
+    if open_prs is None:
+        assert proc.returncode == 1
+        assert "pull-requests:read" in proc.stderr
+        return "", []
     assert proc.returncode == 0, proc.stderr
     (ref,) = (line.removeprefix("ref=") for line in outputs.read_text().splitlines())
     calls = gh_log.read_text().splitlines() if gh_log.exists() else []
@@ -55,8 +58,11 @@ def test_a_sync_branch_is_used_where_it_has_an_open_pr(tmp_path: Path, branch: s
     assert calls == [f"api -X GET repos/ecmwf/eckit/pulls -f state=open -f head=ecmwf:{branch} --jq length"]
 
 
-@pytest.mark.parametrize("open_prs", [0, None])
-def test_a_sync_branch_without_open_pr_falls_back(tmp_path: Path, open_prs: int | None) -> None:
-    ref, calls = _run(tmp_path, "feature/foo", open_prs=open_prs)
+def test_a_sync_branch_without_open_pr_falls_back(tmp_path: Path) -> None:
+    ref, calls = _run(tmp_path, "feature/foo", open_prs=0)
     assert ref == FALLBACK
     assert len(calls) == 1
+
+
+def test_unreadable_pull_requests_fail(tmp_path: Path) -> None:
+    _run(tmp_path, "feature/foo", open_prs=None)

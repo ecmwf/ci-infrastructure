@@ -136,6 +136,11 @@ def fetch_manifests_layer(
     data = gh_api_graphql(query, token)
     out: dict[tuple[str, str], tuple[str | None, bool]] = {}
     if not isinstance(data, dict) or "data" not in data or not isinstance(data["data"], dict):
+        if sync_branch:
+            raise RuntimeError(
+                f"cannot tell which repos have an open pull request from '{sync_branch}': the GraphQL call failed. "
+                "The token needs pull-requests:read on every repo in the dependency graph."
+            )
         for repo, ref in repos_refs:
             out[(repo, ref)] = (None, False)
         return out
@@ -152,8 +157,14 @@ def fetch_manifests_layer(
         if sync_branch:
             sync_node = payload.get(f"s_{_alias(repo)}")
             sync_ref = sync_node.get("ref") if isinstance(sync_node, dict) else None
-            prs = sync_ref.get("associatedPullRequests") if isinstance(sync_ref, dict) else None
-            sync_exists = isinstance(prs, dict) and bool(prs.get("totalCount"))
+            if isinstance(sync_ref, dict):
+                prs = sync_ref.get("associatedPullRequests")
+                if not isinstance(prs, dict):
+                    raise RuntimeError(
+                        f"cannot read the pull requests of {repo}@{sync_branch}; "
+                        "the token needs pull-requests:read there."
+                    )
+                sync_exists = bool(prs.get("totalCount"))
         out[(repo, ref)] = (text, sync_exists)
     return out
 

@@ -84,8 +84,11 @@ runs:
           echo "'$TRY_BRANCH' is not a sync/ or feature/ branch; using '$FALLBACK_REF'."
           exit 0
         fi
-        open_prs="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f "head=${REPO%%/*}:$TRY_BRANCH" --jq length 2>/dev/null || echo 0)"
-        if [ "${open_prs:-0}" -gt 0 ]; then
+        if ! open_prs="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f "head=${REPO%%/*}:$TRY_BRANCH" --jq length)"; then
+          echo "::error title=pick-ref::cannot list the pull requests of $REPO; the token needs pull-requests:read there." >&2
+          exit 1
+        fi
+        if [ "$open_prs" -gt 0 ]; then
           echo "ref=$TRY_BRANCH" >> "$GITHUB_OUTPUT"
           echo "Branch '$TRY_BRANCH' has an open pull request in $REPO; using it."
         else
