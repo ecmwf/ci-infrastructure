@@ -55,6 +55,7 @@ title = "Regenerate downstream-CI workflows"
 [repos.pdbufr]
 [repos.earthkit-geo]
 [repos.earthkit-data]
+[repos.earthkit-hydro]
 
 [repos.anemoi-utils]
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
