@@ -4,6 +4,10 @@
 # SPDX-License-Identifier: Apache-2.0
 FROM quay.io/pypa/manylinux_2_28_x86_64:latest
 
+# Upstream prepends gcc-toolset-14 and /opt/clang to PATH; the variants expose
+# only versioned names, so a build has to set CC/CXX/FC.
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
 # /usr/bin/python3 is 3.6 and rpm scripts need it, so builds get the python3.12
 # package, with pytest from pip in that interpreter (ecflow's tests
 # run `<interpreter> -m pytest`). CRB (powertools) carries the variants' -devel
@@ -91,7 +95,3 @@ ENV CI_IMAGE_NAME=${IMAGE_NAME} \
     CI_IMAGE_TAG=${IMAGE_TAG} \
     CI_IMAGE_CREATED=${IMAGE_CREATED} \
     CI_IMAGE_DOCKERFILE_URL=${IMAGE_DOCKERFILE_URL}
-
-# to get around the tests
-RUN ln -sf /opt/rh/gcc-toolset-14/root/usr/bin/gcc /usr/local/bin/gcc-14
-RUN ln -sf /opt/rh/gcc-toolset-14/root/usr/bin/g++ /usr/local/bin/g++-14
