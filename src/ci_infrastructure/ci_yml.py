@@ -30,6 +30,7 @@ from .generate_downstream_ci import (
     _reader_mint_step,
     _rebuild_job,
     _render_doc,
+    _resolver_mint_step,
     container_credentials,
     upstream_repos,
 )
@@ -233,7 +234,7 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
         outputs["dispatch-plans"] = "${{ steps.r.outputs.dispatch-plans }}"
         resolve_with["rebuild-missing"] = "true"
     resolve_steps: list[Step] = [
-        _reader_mint_step(repos),
+        _resolver_mint_step(repos),
         _checkout(m),
         {"id": "r", "uses": f"{_ACTIONS}/resolve-deps@main", "with": resolve_with},
     ]

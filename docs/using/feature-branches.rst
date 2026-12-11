@@ -11,8 +11,8 @@ Tested one by one, both sides fail:
 and ``eccodes``' own CI builds against ``eckit``'s ``develop``, which does not have it yet.
 
 Such changes go on special branches starting with ``sync/`` or ``feature/``.
-Whenever a branch with such a prefix exists in two repos, the CI tests these
-branches automatically against each other.
+Whenever a branch with such a prefix exists in two repos, each with an open pull request,
+the CI tests these branches automatically against each other.
 
 
 .. figure:: feature-branches.svg
@@ -20,14 +20,16 @@ branches automatically against each other.
          Bottom: eckit and eccodes are both on sync/api-change and are built together; ecbuild is on develop.
    :width: 100%
 
-On such a branch, :action:`resolve-deps` resolves every upstream that has a branch of the same name at that branch,
+On such a branch, :action:`resolve-deps` resolves every upstream that has a branch of the same name with an open pull request at that branch,
 and all others at their ``ref`` from :doc:`../configuring/manifest`.
 In a :doc:`downstream <../configuring/downstream>` run, :action:`pick-ref` likewise checks out each consumer's branch of that name,
-where it exists.
+where it has an open pull request.
 In the example, ``eccodes``' ``sync/api-change`` is therefore always built against ``eckit``'s,
 while ``ecbuild`` stays on ``develop``.
 Any other branch, such as ``fix-leak``, or such a branch that exists in one repository only,
 keeps testing against ``ref`` from :doc:`../configuring/manifest`.
+So does a branch whose pull request is closed or not yet opened:
+a green run must not depend on upstream changes that are not on their way to being merged.
 
 If all synchronised pull requests are ready, they shall be merged in rapid succession from upstream to downstream,
 ``eckit`` before ``eccodes`` in this example.

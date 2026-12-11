@@ -254,3 +254,25 @@ def test_generator_and_resolver_expand_reuse_matrix_identically(tmp_path: Path) 
         assert [dict(leg) for leg in generated.matrices[kind].legs] == resolved.matrix[kind]
     assert resolved.matrix["test"] == resolved.matrix["build"] != []
     assert resolved.matrix["build"][0]["build-type"] == "Release"
+
+
+@pytest.mark.parametrize(
+    ("sync_node", "expected"),
+    [
+        ({"ref": {"associatedPullRequests": {"totalCount": 1}}}, True),
+        ({"ref": {"associatedPullRequests": {"totalCount": 0}}}, False),
+        ({"ref": {"associatedPullRequests": None}}, False),
+        ({"ref": None}, False),
+    ],
+)
+def test_a_companion_branch_counts_only_with_an_open_pr(
+    monkeypatch: pytest.MonkeyPatch, sync_node: dict[str, Any], expected: bool
+) -> None:
+    monkeypatch.setattr(
+        _github_api,
+        "gh_api_graphql",
+        lambda query, token: {"data": {"m_o_up_main": {"object": None}, "s_o_up": sync_node}},
+    )
+    assert _github_api.fetch_manifests_layer([("o/up", "main")], "sync/x", None, ".ci/manifest.toml") == {
+        ("o/up", "main"): (None, expected)
+    }

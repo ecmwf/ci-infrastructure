@@ -15,7 +15,7 @@ inputs:
   current-branch:
     description: >
       Branch being built; defaults to the pull request's branch, or the pushed
-      branch. A `sync/*` or `feature/*` branch is used in each upstream repo where it exists, as in
+      branch. A `sync/*` or `feature/*` branch is used in each upstream repo where it has an open pull request, as in
       actions/pick-ref. A pull request from a fork always resolves as its base
       branch, pinned to its head commit: fork branch names select nothing.
     required: false
@@ -47,7 +47,7 @@ inputs:
     default: '.ci/manifest.toml'
   token:
     description: >
-      Token with contents:read and actions:read on every repo in the manifest
+      Token with contents:read, actions:read, and pull-requests:read on every repo in the manifest
       graph (an App token has higher rate limits).
     required: false
     default: ''
