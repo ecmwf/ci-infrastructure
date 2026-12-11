@@ -12,6 +12,7 @@ ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # package, with pytest from pip in that interpreter (ecflow's tests
 # run `<interpreter> -m pytest`). CRB (powertools) carries the variants' -devel
 # packages. `dnf update expat` fixes python3.12's pyexpat on aarch64.
+# Upstream also ships the system gcc 8.5; its toolchain is the variant's.
 RUN dnf -y install dnf-plugins-core \
  && dnf config-manager --set-enabled powertools \
  && dnf -y install \
@@ -44,6 +45,8 @@ RUN dnf -y install dnf-plugins-core \
     openjpeg2-devel \
     libcurl-devel \
  && dnf -y update expat \
+ && dnf -y remove gcc cpp \
+ && for b in cc c++ gcc g++; do ! command -v "$b" >/dev/null || exit 1; done \
  && dnf clean all && rm -rf /var/cache/dnf
 
 RUN python3.12 -m pip install --no-cache-dir pytest
