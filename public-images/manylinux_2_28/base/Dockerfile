@@ -51,9 +51,6 @@ RUN dnf -y install dnf-plugins-core \
 
 RUN python3.12 -m pip install --no-cache-dir pytest
 
-# Rocky 8's cmake 3.26 sits exactly on the floor; pin a modern one.
-RUN python3.12 -m pip install --no-cache-dir cmake==3.31.6
-
 # Rocky ships no gh package: use the upstream RPM repo.
 RUN dnf -y install 'dnf-command(config-manager)' \
  && dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo \
