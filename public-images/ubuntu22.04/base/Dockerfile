@@ -8,7 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Jammy's Python 3.10 is below the 3.11 floor, so 3.11 is built below;
 # build-essential is only for that.
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     sudo \
     git \
     openssh-client \
@@ -74,7 +74,7 @@ RUN mkdir -p /etc/apt/keyrings \
     https://cli.github.com/packages stable main" \
     > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update \
- && apt-get install -y gh \
+ && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/*
 
 COPY public-images/distrust-emudhra.sh /tmp/

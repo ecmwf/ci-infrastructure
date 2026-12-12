@@ -9,8 +9,8 @@ FROM eccr.ecmwf.int/public-ci-images/rocky8-base:latest
 # keeps that floor honest. boost-static provides libboost_test_exec_monitor.a,
 # which boost builds static-only and ecflow needs; everything else stays shared.
 # EPEL only for qt5-qtcharts-devel (ECFLOW_LOGVIEW).
-RUN dnf -y install epel-release \
- && dnf -y install \
+RUN dnf -y install --setopt=install_weak_deps=False epel-release \
+ && dnf -y install --setopt=install_weak_deps=False \
     gcc \
     gcc-c++ \
     gcc-gfortran \

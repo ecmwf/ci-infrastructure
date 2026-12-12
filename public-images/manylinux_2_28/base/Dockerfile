@@ -13,9 +13,9 @@ ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # run `<interpreter> -m pytest`). CRB (powertools) carries the variants' -devel
 # packages. `dnf update expat` fixes python3.12's pyexpat on aarch64.
 # Upstream also ships the system gcc 8.5; its toolchain is the variant's.
-RUN dnf -y install dnf-plugins-core \
+RUN dnf -y install --setopt=install_weak_deps=False dnf-plugins-core \
  && dnf config-manager --set-enabled powertools \
- && dnf -y install \
+ && dnf -y install --setopt=install_weak_deps=False \
     sudo \
     git \
     openssh-clients \
@@ -38,6 +38,7 @@ RUN dnf -y install dnf-plugins-core \
     redhat-rpm-config \
     python3.12 \
     python3.12-devel \
+    python3.12-setuptools \
     python3.12-pip \
     openssl-devel \
     zlib-devel \
@@ -52,9 +53,9 @@ RUN dnf -y install dnf-plugins-core \
 RUN python3.12 -m pip install --no-cache-dir pytest
 
 # Rocky ships no gh package: use the upstream RPM repo.
-RUN dnf -y install 'dnf-command(config-manager)' \
+RUN dnf -y install --setopt=install_weak_deps=False 'dnf-command(config-manager)' \
  && dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo \
- && dnf -y install gh \
+ && dnf -y install --setopt=install_weak_deps=False gh \
  && dnf clean all && rm -rf /var/cache/dnf
 
 COPY public-images/distrust-emudhra.sh /tmp/
