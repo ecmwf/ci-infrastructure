@@ -41,6 +41,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     lsb-release \
     software-properties-common \
     make \
+    dpkg-dev \
     build-essential \
     python3 \
     python3-pip \

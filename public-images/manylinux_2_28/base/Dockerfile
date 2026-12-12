@@ -35,6 +35,7 @@ RUN dnf -y install --setopt=install_weak_deps=False dnf-plugins-core \
     bzip2 \
     zstd \
     make \
+    rpm-build \
     redhat-rpm-config \
     python3.12 \
     python3.12-devel \
