@@ -341,38 +341,25 @@ def parse_job_env(lines: str) -> dict[str, str]:
 GC_SUBDIRS: Final = ("staging", "install", "hpc-jobs", "locks", "transfer-e2e")
 
 
-#: reusable-workflows' ci-hpc-generic stages each legacy HPC job in <scratch>/build-<uuid>.
-LEGACY_BUILD_GLOB: Final = "build-????????-????-????-????-????????????"
-
-
-def _sweep(conn: Any, base: str, *, older_than_days: int, dryrun: bool, name: str | None = None) -> None:
+def run_gc(conn: Any, *, remote_work_dir: str, older_than_days: int, dryrun: bool = False) -> None:
     # -mmin, not -mtime: -mtime +1 rounds the age down to whole days and so spares 47 hours.
     # -print in both modes: the listing is what gets counted.
     action = "-print" if dryrun else "-print -exec rm -rf {} +"
-    quoted = shlex.quote(base)
-    name_test = f"-name {shlex.quote(name)} " if name else ""
-    find = f"find {quoted} -mindepth 1 -maxdepth 1 {name_test}-mmin +{older_than_days * 1440} {action}"
-    proc = conn.execute(
-        ["bash", "-c", f"if test -d {quoted}; then {find}; fi"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    )
-    stdout, stderr = proc.communicate()
-    listing = transfer.output_text(stdout).strip()
-    if proc.returncode != 0:
-        detail = transfer.output_text(stderr).strip()
-        raise CIError(f"GC of {base} failed (exit {proc.returncode}): {detail}")
-    count = len(listing.splitlines()) if listing else 0
-    verb = "would remove" if dryrun else "removed"
-    where = f"{base}/{name}" if name else base
-    print(f"gc: {where}: {verb} {count} entries")
-
-
-def run_gc(
-    conn: Any, *, remote_work_dir: str, older_than_days: int, dryrun: bool = False, legacy_dir: str | None = None
-) -> None:
     for sub in GC_SUBDIRS:
-        _sweep(conn, f"{remote_work_dir.rstrip('/')}/{sub}", older_than_days=older_than_days, dryrun=dryrun)
-    if legacy_dir:
-        _sweep(conn, legacy_dir.rstrip("/"), older_than_days=older_than_days, dryrun=dryrun, name=LEGACY_BUILD_GLOB)
+        base = f"{remote_work_dir.rstrip('/')}/{sub}"
+        quoted = shlex.quote(base)
+        find = f"find {quoted} -mindepth 1 -maxdepth 1 -mmin +{older_than_days * 1440} {action}"
+        proc = conn.execute(
+            ["bash", "-c", f"if test -d {quoted}; then {find}; fi"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        stdout, stderr = proc.communicate()
+        listing = transfer.output_text(stdout).strip()
+        if proc.returncode != 0:
+            detail = transfer.output_text(stderr).strip()
+            raise CIError(f"GC of {base} failed (exit {proc.returncode}): {detail}")
+        count = len(listing.splitlines()) if listing else 0
+        verb = "would remove" if dryrun else "removed"
+        print(f"gc: {base}: {verb} {count} entries")
 
 
 def drop_staging(conn: Any, paths: RemotePaths, *, run_id: str) -> None:
@@ -848,12 +835,6 @@ def cancel(
     required=True,
     help="Cluster work dir to sweep. May name cluster variables (e.g. '$SCRATCH/github-ci').",
 )
-@click.option(
-    "--legacy-dir",
-    "legacy_dir",
-    default=None,
-    help="Also sweep the build-<uuid> dirs the legacy HPC CI leaves here (e.g. '/scratch/$USER').",
-)
 @click.option("--older-than-days", "older_than_days", type=int, default=1, help="Age threshold in days (default: 1)")
 @click.option("--dryrun", is_flag=True, default=False, help="List what would be removed; delete nothing")
 def gc(
@@ -861,18 +842,14 @@ def gc(
     troika_config: str | None,
     troika_user: str | None,
     remote_work_dir: str,
-    legacy_dir: str | None,
     older_than_days: int,
     dryrun: bool,
 ) -> None:
     site = load_site(site_name, config_path=troika_config, user=troika_user)
     resolved = resolve_remote_path(site._connection, remote_work_dir)
-    legacy = resolve_remote_path(site._connection, legacy_dir) if legacy_dir else None
     print("gc: quota before:")
     report_quota(site._connection, resolved)
-    run_gc(
-        site._connection, remote_work_dir=resolved, older_than_days=older_than_days, dryrun=dryrun, legacy_dir=legacy
-    )
+    run_gc(site._connection, remote_work_dir=resolved, older_than_days=older_than_days, dryrun=dryrun)
     print("gc: quota after:")
     report_quota(site._connection, resolved)
 
