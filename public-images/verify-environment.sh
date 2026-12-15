@@ -170,14 +170,16 @@ expect_rust() {
   echo "rust: $(rustc --version), $(cargo --version)"
 }
 
-# clang-tidy matches the image's clang; gcovr runs the gcc's gcov.
+# Each named compiler brings its own tools: clang-tidy matching the clang, gcovr for gcc's gcov.
 expect_analysis() {
-  local clang="$1" tool
-  [ -n "$clang" ] || fail "'$variant' names analysis but no clang for clang-tidy"
-  for tool in "clang-tidy-$clang" "run-clang-tidy-$clang" cppcheck valgrind gcovr; do
+  local clang="$1" gcc="$2" tool tools="cppcheck valgrind"
+  [ -n "$clang$gcc" ] || fail "'$variant' names analysis but no compiler"
+  [ -z "$clang" ] || tools="$tools clang-tidy-$clang run-clang-tidy-$clang"
+  [ -z "$gcc" ] || tools="$tools gcovr"
+  for tool in $tools; do
     command -v "$tool" >/dev/null || fail "$tool is not on PATH"
   done
-  echo "analysis: $("clang-tidy-$clang" --version | grep -m1 version), $(cppcheck --version), $(valgrind --version), $(gcovr --version | head -1)"
+  echo "analysis: $tools"
 }
 
 variant=""
@@ -244,7 +246,7 @@ if [ "$mode" = image ]; then
                       expect_openmp gfortran f ;;
       openmpi)        expect_openmpi "${gnu_cc:-}" ;;
       rust[0-9]*)     expect_rust "${token#rust}" "${gnu_cc:-}" ;;
-      analysis)       expect_analysis "${clang_version:-}" ;;
+      analysis)       expect_analysis "${clang_version:-}" "${gnu_cc:-}" ;;
     esac
   done
 fi

@@ -4,17 +4,10 @@
 # SPDX-License-Identifier: Apache-2.0
 FROM eccr.ecmwf.int/public-ci-images/ubuntu24.04-base:latest
 
-# Lint and analysis lanes: each picks gcc-13 or clang-18.
-# libstdc++-13-dev: clang++ compiles against GCC's libstdc++ headers.
+# gcovr runs gcov-13, which comes with gcc-13.
 RUN apt-get update && apt-get install -y \
     gcc-13 \
     g++-13 \
-    clang-18 \
-    clang++-18 \
-    clang-tidy-18 \
-    libomp-18-dev \
-    libstdc++-13-dev \
-    libc6-dev \
     cppcheck \
     valgrind \
     gcovr \
