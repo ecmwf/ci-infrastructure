@@ -332,15 +332,30 @@ def stale_run_markers(objects: Sequence[StoredObject], now: datetime) -> list[St
 
 
 def gc(
-    *, percent: float, quota: int | None, dryrun: bool, suffix: str = _TAR, client: _S3Client | None = None
+    *,
+    percent: float,
+    quota: int | None,
+    dryrun: bool,
+    suffix: str = _TAR,
+    prefix: str = "",
+    exclude_prefix: str = "",
+    client: _S3Client | None = None,
 ) -> list[StoredObject]:
-    """Delete down to ``percent`` of ``quota``, or of current usage without one, and the sidecars and markers left."""
+    """Delete down to ``percent`` of ``quota``, or of current usage without one, and the sidecars and markers left.
+
+    Only keys under ``prefix`` and not under ``exclude_prefix`` are counted or deleted,
+    so stores that share a bucket leave each other alone.
+    """
     s3 = _client(client)
     versioning = s3.get_bucket_versioning(Bucket=_bucket()).get("Status", "never enabled")
-    objects = list_objects(s3)
+    base = len(_key_prefix())
+    objects = [
+        o for o in list_objects(s3, prefix=prefix) if not (exclude_prefix and o.key[base:].startswith(exclude_prefix))
+    ]
     used = sum(o.size for o in objects)
     of = f" of {_gb(quota)} ({used / quota:.0%})" if quota else ""
-    print(f"s3://{_bucket()}/{_key_prefix()}: {len(objects)} objects, {_gb(used)}{of}; versioning {versioning}")
+    scope = f"{_key_prefix()}{prefix}" + (f" (without {exclude_prefix}*)" if exclude_prefix else "")
+    print(f"s3://{_bucket()}/{scope}: {len(objects)} objects, {_gb(used)}{of}; versioning {versioning}")
     if versioning != "never enabled":
         print("::warning::bucket versioning is on: a delete leaves the old version behind and frees nothing")
     plan = eviction_plan(objects, target=(quota if quota else used) * percent / 100, suffix=suffix)
@@ -399,9 +414,18 @@ def _exists(ctx: click.Context, name: str) -> None:
 @click.option(
     "--suffix", default=".tar.gz", show_default=True, help="Delete only keys ending in this; '' for every object"
 )
+@click.option("--prefix", default="", help="Count and delete only keys starting with this")
+@click.option("--exclude-prefix", "exclude_prefix", default="", help="Leave keys starting with this alone")
 @click.option("--dryrun", is_flag=True, default=False, help="List what would be deleted; delete nothing")
-def _gc(percent: float, quota_gb: float | None, suffix: str, dryrun: bool) -> None:
-    gc(percent=percent, quota=int(quota_gb * 1e9) if quota_gb else None, dryrun=dryrun, suffix=suffix)
+def _gc(percent: float, quota_gb: float | None, suffix: str, prefix: str, exclude_prefix: str, dryrun: bool) -> None:
+    gc(
+        percent=percent,
+        quota=int(quota_gb * 1e9) if quota_gb else None,
+        dryrun=dryrun,
+        suffix=suffix,
+        prefix=prefix,
+        exclude_prefix=exclude_prefix,
+    )
 
 
 if __name__ == "__main__":
