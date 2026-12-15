@@ -170,6 +170,16 @@ expect_rust() {
   echo "rust: $(rustc --version), $(cargo --version)"
 }
 
+# clang-tidy matches the image's clang; gcovr runs the gcc's gcov.
+expect_analysis() {
+  local clang="$1" tool
+  [ -n "$clang" ] || fail "'$variant' names analysis but no clang for clang-tidy"
+  for tool in "clang-tidy-$clang" "run-clang-tidy-$clang" cppcheck valgrind gcovr; do
+    command -v "$tool" >/dev/null || fail "$tool is not on PATH"
+  done
+  echo "analysis: $("clang-tidy-$clang" --version | grep -m1 version), $(cppcheck --version), $(valgrind --version), $(gcovr --version | head -1)"
+}
+
 variant=""
 [ "$mode" = image ] && variant="${DECLARES#*/}"
 declares_gcc=""
@@ -226,13 +236,15 @@ if [ "$mode" = image ]; then
                       gnu_cc="gcc-${token#gcc}" ;;
       gcc)            expect_pair gcc g++ ""
                       gnu_cc=gcc ;;
-      clang[0-9]*)    expect_pair "clang-${token#clang}" "clang++-${token#clang}" "${token#clang}" ;;
+      clang[0-9]*)    expect_pair "clang-${token#clang}" "clang++-${token#clang}" "${token#clang}"
+                      clang_version="${token#clang}" ;;
       gfortran[0-9]*) expect_compiler "gfortran-${token#gfortran}" "${token#gfortran}"
                       expect_openmp "gfortran-${token#gfortran}" f ;;
       gfortran)       expect_compiler gfortran ""
                       expect_openmp gfortran f ;;
       openmpi)        expect_openmpi "${gnu_cc:-}" ;;
       rust[0-9]*)     expect_rust "${token#rust}" "${gnu_cc:-}" ;;
+      analysis)       expect_analysis "${clang_version:-}" ;;
     esac
   done
 fi
