@@ -4,8 +4,7 @@
 
 name: Nightly cleanup
 
-# Age-based GC of vars.HPC_CI_REMOTE_WORK_DIR and of the legacy HPC CI's build-<uuid> dirs,
-# as citester over troika's ssh connection, and
+# Age-based GC of vars.HPC_CI_REMOTE_WORK_DIR, as citester over troika's ssh connection, and
 # the oldest-written S3 objects down to half an assumed quota per bucket.
 on:
   schedule:
@@ -38,7 +37,7 @@ jobs:
 
       - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
 
-      - name: Garbage-collect the cluster work dirs
+      - name: Garbage-collect the cluster work dir
         shell: bash
         env:
           REMOTE_WORK_DIR: ${{ vars.HPC_CI_REMOTE_WORK_DIR }}
@@ -53,7 +52,6 @@ jobs:
           args=(
             --site hpc-batch
             --remote-work-dir "$REMOTE_WORK_DIR"
-            --legacy-dir "/scratch/\$USER"
             --older-than-days "$OLDER_THAN_DAYS"
           )
           if [ "$DRYRUN" = "true" ]; then args+=(--dryrun); fi

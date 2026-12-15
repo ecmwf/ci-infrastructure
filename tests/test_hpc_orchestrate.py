@@ -440,18 +440,6 @@ def test_gc_one_day_removes_what_is_older_than_24_hours(tmp_path: Path) -> None:
     assert sorted(p.name for p in (tmp_path / "staging").iterdir()) == ["fresh"]
 
 
-def test_gc_legacy_dir_removes_only_old_legacy_build_dirs(tmp_path: Path) -> None:
-    legacy = tmp_path / "legacy"
-    uuid = "03e22445-9cfc-40f0-9257-8f8c5b437731"
-    for name in (f"build-{uuid}", "build-cache", "keep-me", f"build-{uuid[:-1]}0"):
-        (legacy / name).mkdir(parents=True)
-    for name in (f"build-{uuid}", "build-cache", "keep-me"):
-        past = (legacy / name).stat().st_mtime - 2 * 86400
-        os.utime(legacy / name, (past, past))
-    run_gc(_LocalConn(), remote_work_dir=str(tmp_path / "ci"), older_than_days=1, legacy_dir=str(legacy))
-    assert sorted(p.name for p in legacy.iterdir()) == [f"build-{uuid[:-1]}0", "build-cache", "keep-me"]
-
-
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads unreadable directories")
 def test_gc_fails_when_find_fails(tmp_path: Path) -> None:
     _aged_tree(tmp_path)
