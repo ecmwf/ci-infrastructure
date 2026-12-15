@@ -4,7 +4,8 @@
 
 name: Nightly cleanup
 
-# Age-based GC of vars.HPC_CI_REMOTE_WORK_DIR, over troika's ssh connection, and
+# Age-based GC of vars.HPC_CI_REMOTE_WORK_DIR and of the legacy HPC CI's build-<uuid> dirs,
+# as citester over troika's ssh connection, and
 # the oldest-written S3 objects down to half an assumed quota per bucket.
 on:
   schedule:
@@ -26,22 +27,21 @@ concurrency:
 
 jobs:
   hpc:
-    runs-on: hpc-submit
+    runs-on: hpc
     container:
-      image: eccr.ecmwf.int/private-ci-images/ubuntu24.04-internal-tools:latest
+      image: eccr.ecmwf.int/private-ci-images-atos-citester/ubuntu24.04-hpc-runner:latest
       credentials:
-        username: ${{ secrets.ECCR_PULL_ROBOT_NAME }}
-        password: ${{ secrets.ECCR_PULL_ROBOT_TOKEN }}
+        username: ${{ secrets.ECCR_PULL_ATOS_CITESTER_NAME }}
+        password: ${{ secrets.ECCR_PULL_ATOS_CITESTER_TOKEN }}
     steps:
       - uses: ecmwf/ci-infrastructure/actions/announce-image@main
 
       - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
 
-      - name: Garbage-collect the cluster work dir
+      - name: Garbage-collect the cluster work dirs
         shell: bash
         env:
           REMOTE_WORK_DIR: ${{ vars.HPC_CI_REMOTE_WORK_DIR }}
-          TROIKA_USER: ${{ secrets.HPC_CI_SSH_USER }}
           OLDER_THAN_DAYS: ${{ github.event.inputs.older-than-days || '1' }}
           DRYRUN: ${{ github.event.inputs.dryrun || 'false' }}
         run: |
@@ -53,9 +53,9 @@ jobs:
           args=(
             --site hpc-batch
             --remote-work-dir "$REMOTE_WORK_DIR"
+            --legacy-dir "/scratch/\$USER"
             --older-than-days "$OLDER_THAN_DAYS"
           )
-          if [ -n "$TROIKA_USER" ]; then args+=(--troika-user "$TROIKA_USER"); fi
           if [ "$DRYRUN" = "true" ]; then args+=(--dryrun); fi
           "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc gc "${args[@]}"
 
@@ -67,7 +67,7 @@ jobs:
           - {name: artifacts, quota-gb: 800, suffix: .tar.gz}
           - {name: sccache, quota-gb: 150, suffix: ''}
     name: s3 (${{ matrix.store.name }})
-    runs-on: arc-runner-normal
+    runs-on: ubuntu-latest
     container:
       image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-base:latest
     steps:
