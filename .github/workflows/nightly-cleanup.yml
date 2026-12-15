@@ -62,8 +62,8 @@ jobs:
       fail-fast: false
       matrix:
         store:
-          - {name: artifacts, quota-gb: 800, suffix: .tar.gz}
-          - {name: sccache, quota-gb: 150, suffix: ''}
+          - {name: artifacts, quota-gb: 800, suffix: .tar.gz, prefix: '', exclude-prefix: sccache-}
+          - {name: sccache, quota-gb: 150, suffix: '', prefix: sccache-, exclude-prefix: ''}
     name: s3 (${{ matrix.store.name }})
     runs-on: ubuntu-latest
     container:
@@ -84,9 +84,11 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           QUOTA_GB: ${{ matrix.store.quota-gb }}
           SUFFIX: ${{ matrix.store.suffix }}
+          PREFIX: ${{ matrix.store.prefix }}
+          EXCLUDE_PREFIX: ${{ matrix.store.exclude-prefix }}
           DRYRUN: ${{ github.event.inputs.dryrun || 'false' }}
         run: |
           set -euo pipefail
-          args=(--percent 50 --quota-gb "$QUOTA_GB" --suffix "$SUFFIX")
+          args=(--percent 50 --quota-gb "$QUOTA_GB" --suffix "$SUFFIX" --prefix "$PREFIX" --exclude-prefix "$EXCLUDE_PREFIX")
           if [ "$DRYRUN" = "true" ]; then args+=(--dryrun); fi
           "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.s3_store gc "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
