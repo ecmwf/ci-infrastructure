@@ -62,8 +62,9 @@ jobs:
       fail-fast: false
       matrix:
         store:
-          - {name: artifacts, quota-gb: 800, suffix: .tar.gz}
-          - {name: sccache, quota-gb: 150, suffix: ''}
+          - {name: artifacts, bucket-secret: ARTIFACT_S3_BUCKET, quota-gb: 800, suffix: .tar.gz}
+          - {name: sccache, bucket-secret: SCCACHE_BUCKET, quota-gb: 150, suffix: ''}
+          - {name: deploy, bucket-secret: DEPLOY_S3_BUCKET, quota-gb: 100, suffix: .tar.gz}
     name: s3 (${{ matrix.store.name }})
     runs-on: ubuntu-latest
     container:
@@ -78,8 +79,8 @@ jobs:
         env:
           ARTIFACT_S3_ENDPOINT: ${{ secrets.ARTIFACT_S3_ENDPOINT }}
           ARTIFACT_S3_REGION: ${{ secrets.ARTIFACT_S3_REGION }}
-          # gc reads its bucket from ARTIFACT_S3_BUCKET, for sccache too.
-          ARTIFACT_S3_BUCKET: ${{ matrix.store.name == 'sccache' && secrets.SCCACHE_BUCKET || secrets.ARTIFACT_S3_BUCKET }}
+          # gc reads its bucket from ARTIFACT_S3_BUCKET, whichever store it is.
+          ARTIFACT_S3_BUCKET: ${{ secrets[matrix.store.bucket-secret] }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           QUOTA_GB: ${{ matrix.store.quota-gb }}
