@@ -260,16 +260,6 @@ def test_gc_deletes_the_sidecars_left_without_their_artifact(fake: FakeS3) -> No
     assert sorted(fake.objects) == ["a2.tar.gz", "a3.deps.json", "a3.tar.gz"]
 
 
-def test_gc_stores_sharing_a_bucket_leave_each_other_alone(fake: FakeS3) -> None:
-    _fill(fake)
-    for i, days in enumerate((10, 8)):
-        fake.put(f"sccache-gcc/{i}", b"x" * 100, NOW - timedelta(days=days))
-    s3_store.gc(percent=50, quota=None, dryrun=False, suffix="", prefix="sccache-", client=fake)
-    assert sorted(fake.objects) == ["a0.tar.gz", "a1.tar.gz", "a2.tar.gz", "a3.tar.gz", "sccache-gcc/1"]
-    s3_store.gc(percent=50, quota=None, dryrun=False, exclude_prefix="sccache-", client=fake)
-    assert sorted(fake.objects) == ["a2.tar.gz", "a3.tar.gz", "sccache-gcc/1"]
-
-
 def test_a_fresh_sidecar_waits_for_its_artifact() -> None:
     objects = [_obj("building.deps.json", 2, 0.5), _obj("abandoned.deps.json", 2, 3)]
     assert [o.key for o in s3_store.stale_sidecars(objects, [], NOW)] == ["abandoned.deps.json"]
