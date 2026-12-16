@@ -251,9 +251,7 @@ e.g. those of a run whose runner died,
 and prints the quota of the directory before and after, both in bytes and in files;
 dispatched with ``dryrun: true`` it only lists them.
 The same workflow deletes the oldest-written S3 objects
-once a bucket holds more than half of its assumed quota (artifacts 800 GB, sccache 150 GB).
-Each store counts and deletes only its own keys (sccache those under ``sccache-``, artifacts all others),
-so the two can share a bucket.
+once a bucket holds more than half of its assumed quota (artifacts 800 GB, sccache 150 GB, deploy 100 GB).
 
 Moving directories
 ------------------

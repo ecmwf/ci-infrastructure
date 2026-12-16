@@ -45,7 +45,7 @@ If you suspect a problem with the runners, trigger
 `smoke-test-runners.yml <https://github.com/ecmwf/ci-infrastructure/actions/workflows/smoke-test-runners.yml>`__.
 It checks each group's S3 object-store and sccache access.
 `nightly-cleanup.yml <https://github.com/ecmwf/ci-infrastructure/actions/workflows/nightly-cleanup.yml>`__
-deletes the oldest-written artifacts and sccache objects every night; consumers rebuild what they still need.
+deletes the oldest-written artifacts, sccache objects, and deploy tarballs every night; consumers rebuild what they still need.
 When the artifact store is full (``QuotaExceeded``) before then, trigger it by hand.
 
 `GitHub-hosted runners <https://docs.github.com/en/actions/reference/runners/github-hosted-runners>`__
