@@ -82,10 +82,14 @@ runs:
         HEAD_REPO: ${{ inputs.head-repo }}
         HEAD_SHA: ${{ inputs.head-sha }}
         JOB_NAME: ${{ inputs.job-name }}
-        MATRIX: ${{ inputs.matrix }}
         DETAILS_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # Not an env var: a kind's matrix can pass the 128 KiB a single one may hold.
+      # Safe in a quoted heredoc, as no line of toJSON output can equal the delimiter.
       run: |
         set -uo pipefail
+        IFS= read -r -d '' MATRIX <<'CI_REPORT_MATRIX_EOF' || true
+        ${{ inputs.matrix }}
+        CI_REPORT_MATRIX_EOF
         ids='{}'
         while IFS= read -r leg; do
           name="$JOB_NAME ($leg)"
