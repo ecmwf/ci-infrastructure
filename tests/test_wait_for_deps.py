@@ -52,6 +52,22 @@ def test_a_missing_dep_only_warns(monkeypatch: pytest.MonkeyPatch, available: bo
     assert ("Still not in the store: eckit-gcc" in result.output) is not available
 
 
+def test_matrix_json_from_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
+    polled: list[str] = []
+
+    def poll(repo: str, sha: str, name: str, token: str | None) -> bool:
+        polled.append(name)
+        return True
+
+    monkeypatch.setattr(wait_for_deps, "poll_for_artifact", poll)
+    monkeypatch.setattr(wait_for_deps, "select_token", lambda: None)
+    monkeypatch.setattr(wait_for_deps, "probe_workflow_runs", lambda repo, sha, token, **_: WorkflowRuns("none"))
+    matrix = json.dumps({"build": _matrix([_dep("eckit-gcc")]), "test": _matrix([_dep("eckit-clang")])})
+    result = CliRunner().invoke(wait_for_deps.main, ["--matrix-json", "-", "--kinds", "build"], input=matrix + "\n")
+    assert result.exit_code == 0, result.output
+    assert polled == ["eckit-gcc"]
+
+
 def test_the_table_has_one_row_per_upstream_run() -> None:
     deps = wait_for_deps.pending(
         _matrix([_dep("eckit-gcc"), _dep("eckit-icpx")], [{**_dep("fdb-gcc"), "repo": "o/fdb", "sha": "b" * 40}])
