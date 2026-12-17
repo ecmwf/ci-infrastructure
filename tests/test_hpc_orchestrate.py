@@ -401,7 +401,7 @@ def test_gc_sweeps_every_tree_a_build_creates() -> None:
     swept = {f"/scratch/ci/{sub}" for sub in GC_SUBDIRS}
     assert build_dirs <= swept, f"unswept build trees: {sorted(build_dirs - swept)}"
     # transfer-e2e holds smoke-test-hpc.yml's per-run trees, left behind on failure on purpose.
-    assert swept - build_dirs == {"/scratch/ci/transfer-e2e"}
+    assert swept - build_dirs == {"/scratch/ci/transfer-e2e", "/scratch/ci/runs"}
 
 
 class _LocalConn:

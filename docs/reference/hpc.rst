@@ -280,3 +280,46 @@ so quote a ``$SCRATCH/…`` path in a shell.
 
 :action:`remove-hpc-tree` goes last and without ``if:``,
 so that a failed job keeps its trees for debugging until the nightly cleanup.
+
+Checking out a repository on the cluster
+----------------------------------------
+
+:action:`checkout-to-hpc` is `actions/checkout <https://github.com/actions/checkout>`__ for the cluster:
+it checks out on the runner and copies the tree to ``remote-dir``,
+by default the job's own directory,
+``<work dir>/runs/<repo>-<run id>-<attempt>-<job>-<matrix index>``,
+which the nightly cleanup removes a day later.
+The work dir comes from ``HPC_CI_REMOTE_WORK_DIR``, since an action cannot read ``vars``;
+a workflow sets it once with ``HPC_CI_REMOTE_WORK_DIR: ${{ vars.HPC_CI_REMOTE_WORK_DIR }}`` in its ``env``.
+Another repository needs its own ``remote-dir``.
+Its other inputs and their defaults are those of ``actions/checkout``,
+so without any it checks out the commit that triggered the workflow, with ``github.token``.
+The token or ssh key stays on the runner:
+the cluster needs neither credentials nor network access to GitHub.
+
+.. code:: yaml
+
+   - uses: ecmwf/ci-infrastructure/actions/checkout-to-hpc@main
+     with:
+       repository: ecmwf/foo
+       ssh-key: ${{ secrets.FOO_DEPLOY_KEY }}
+       site: hpc-batch
+       remote-dir: $SCRATCH/github-ci/runs/foo-${{ github.run_id }}-${{ github.run_attempt }}
+
+Other private repositories, as here, take one of two credentials:
+
+- a deploy key, ``ssh-key``, for one repository, so one step per repository;
+- a token of a GitHub App from :action:`mint-token`, read-only and on the repositories named, for several.
+
+The tree is unpacked on the shared filesystem, where every later job finds it.
+Many small files make that slow: about 24,000 took between 5 and 16 minutes on Atos.
+For a large repository built in a single job, ``unpack: 'false'`` sends only the tarball,
+and the job unpacks it on its node-local disk:
+
+.. code:: bash
+
+   mkdir -p "$TMPDIR/src"
+   zstd -dc "$TARBALL" | tar -xf - -C "$TMPDIR/src"
+
+with ``TARBALL`` set from ``steps.src.outputs.tarball``.
+:action:`remove-hpc-tree` on ``remote-dir`` removes the tarball too.
