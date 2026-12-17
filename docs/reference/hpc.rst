@@ -286,7 +286,11 @@ Checking out a repository on the cluster
 
 :action:`checkout-to-hpc` is `actions/checkout <https://github.com/actions/checkout>`__ for the cluster:
 it checks out on the runner and copies the tree to ``remote-dir``,
-by default the run's directory described under `Running a command on the cluster`_.
+by default the run's directory, ``<remote-work-dir>/runs/<repo>-<run id>-<attempt>``,
+which the nightly cleanup removes a day later.
+``remote-work-dir`` defaults to the environment's ``HPC_CI_REMOTE_WORK_DIR``,
+since an action cannot read ``vars``;
+a workflow sets it once with ``HPC_CI_REMOTE_WORK_DIR: ${{ vars.HPC_CI_REMOTE_WORK_DIR }}`` in its ``env``.
 Its other inputs and their defaults are those of ``actions/checkout``,
 so without any it checks out the commit that triggered the workflow, with ``github.token``.
 The token or ssh key stays on the runner:
@@ -318,65 +322,3 @@ and the job unpacks it on its node-local disk:
 
 with ``TARBALL`` set from ``steps.src.outputs.tarball``.
 :action:`remove-hpc-tree` on ``remote-dir`` removes the tarball too.
-
-Running a command on the cluster
---------------------------------
-
-Two actions run a command on the cluster as ``run:`` does on the runner:
-:action:`execute-on-hpc-login` on a login node, for short work such as installing or a module file,
-and :action:`submit-to-hpc` as a SLURM job, for builds and tests.
-Both take inline bash in ``run``, or a script on the runner in ``script`` with its ``args``,
-and load ``modules``, export ``env``, and change to ``working-directory`` first.
-Values in ``env``, ``working-directory``, and ``args`` may name cluster variables such as ``$HPCPERM``.
-
-Like ``run:`` on the runner, they run in a directory of the run:
-``$SCRATCH/github-ci/runs/<repo>-<run id>-<attempt>``, created if missing,
-which is also where :action:`checkout-to-hpc` checks out by default.
-All jobs of a run share it, so one job can install what a later job tests.
-``cleanup: true`` removes it after the command succeeds;
-put it on the last step that uses the directory, and not in a matrix,
-whose other legs may still use it.
-After a failure the directory is kept for debugging,
-and the nightly cleanup removes it a day later, for citester; deployer cleans up by hand.
-``cleanup`` removes nothing else: with another ``working-directory`` it fails,
-and :action:`remove-hpc-tree` removes any directory.
-
-.. code:: yaml
-
-   - uses: ecmwf/ci-infrastructure/actions/checkout-to-hpc@main
-     with:
-       site: ac-batch
-   - uses: ecmwf/ci-infrastructure/actions/submit-to-hpc@main
-     with:
-       site: ac-batch
-       modules: python3
-       sbatch: |
-         --time=00:10:00
-         --qos=nf
-       run: ./build.sh tests
-       cleanup: true
-
-:action:`execute-on-hpc-login` sends the program over ssh's standard input,
-so it is neither on a command line nor on the cluster's disk.
-That makes it the place for secrets on the cluster: ``env: TOKEN=${{ secrets.TOKEN }}``.
-While the command runs, the value is in its environment,
-and other CI jobs run as the same user,
-so pass short-lived tokens, such as ``github.token`` or one from :action:`mint-token`.
-:action:`submit-to-hpc` writes the program into the job script on the cluster,
-so its ``run`` and ``env`` must hold no secrets.
-
-:action:`submit-to-hpc` streams the job's output to the step log
-and fails the step when the job fails, is cancelled, or the wait times out.
-The job name is unique per run; cancelling the workflow cancels the job.
-The job script and output are kept in ``remote-work-dir``'s ``hpc-jobs`` after a failure,
-for the nightly cleanup, and removed after a success.
-
-These replace ``ci-hpc-generic`` from ``ecmwf-actions/reusable-workflows``.
-That action needs the legacy image with poetry and a ``troika_user``,
-renders its template with Jinja, and leaves the clone to the template;
-here the site's user comes from the image,
-the command is plain bash,
-and the checkout is :action:`checkout-to-hpc`.
-To migrate, move the template into ``run``,
-its ``#SBATCH`` lines into ``sbatch``,
-and drop ``troika_user``.
