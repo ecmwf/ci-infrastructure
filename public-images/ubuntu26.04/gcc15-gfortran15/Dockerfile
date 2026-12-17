@@ -7,7 +7,7 @@ FROM eccr.ecmwf.int/public-ci-images/ubuntu26.04-base:latest
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc-15 \
     g++-15 \
     gfortran-15 \

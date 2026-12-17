@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 FROM eccr.ecmwf.int/public-ci-images/debian11-base:latest
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc-10 \
     g++-10 \
     gfortran-10 \

@@ -18,7 +18,7 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1
 # default generator needs it. `pkg-` is apt's "do not install", not a typo:
 # python3-dev and python3-pip pull dpkg-dev, which Recommends build-essential,
 # which Depends on gcc and g++.
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     sudo \
     git \
     openssh-client \
@@ -36,9 +36,12 @@ RUN apt-get update && apt-get install -y \
     unzip \
     bzip2 \
     zstd \
+    xz-utils \
+    patch \
     lsb-release \
     software-properties-common \
     make \
+    dpkg-dev \
     python3 \
     python3-dev \
     python3-pip \
@@ -65,7 +68,7 @@ RUN mkdir -p /etc/apt/keyrings \
     https://cli.github.com/packages stable main" \
     > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update \
- && apt-get install -y gh \
+ && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/*
 
 COPY public-images/distrust-emudhra.sh /tmp/

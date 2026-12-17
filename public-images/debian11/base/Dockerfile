@@ -20,7 +20,7 @@ RUN printf '%s\n' \
 # Bullseye tops out at python 3.10, so 3.11 is built below; build-essential is
 # purged after. The libraries after it are CPython's build deps: a missing one
 # silently drops a stdlib module (ssl, sqlite3, zlib) rather than failing.
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     sudo \
     git \
     openssh-client \
@@ -41,6 +41,7 @@ RUN apt-get update && apt-get install -y \
     lsb-release \
     software-properties-common \
     make \
+    dpkg-dev \
     build-essential \
     python3 \
     python3-pip \
@@ -92,7 +93,7 @@ RUN mkdir -p /etc/apt/keyrings \
     https://cli.github.com/packages stable main" \
     > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update \
- && apt-get install -y gh \
+ && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/*
 
 COPY public-images/distrust-emudhra.sh /tmp/

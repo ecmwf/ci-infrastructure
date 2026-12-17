@@ -8,7 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
 
 # uutils tee panics on pipe buffer limits: https://github.com/uutils/coreutils/issues/15709
-RUN apt-get update && apt-get install -y --allow-remove-essential \
+RUN apt-get update && apt-get install -y --no-install-recommends --allow-remove-essential \
     coreutils-from-gnu \
     coreutils-from-uutils- \
     sudo \
@@ -28,9 +28,12 @@ RUN apt-get update && apt-get install -y --allow-remove-essential \
     unzip \
     bzip2 \
     zstd \
+    xz-utils \
+    patch \
     lsb-release \
     software-properties-common \
     make \
+    dpkg-dev \
     python3 \
     python3-dev \
     python3-pip \
@@ -57,7 +60,7 @@ RUN mkdir -p /etc/apt/keyrings \
     https://cli.github.com/packages stable main" \
     > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update \
- && apt-get install -y gh \
+ && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/*
 
 COPY public-images/distrust-emudhra.sh /tmp/

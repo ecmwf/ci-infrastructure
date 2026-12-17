@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 FROM eccr.ecmwf.int/public-ci-images/rocky9-base:latest
 
-RUN dnf -y install gcc gcc-c++ gcc-gfortran \
+RUN dnf -y install --setopt=install_weak_deps=False gcc gcc-c++ gcc-gfortran \
  && dnf clean all && rm -rf /var/cache/dnf
 
 RUN for t in gcc g++ gfortran cpp; do \

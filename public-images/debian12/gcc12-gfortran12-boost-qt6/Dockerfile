@@ -6,10 +6,13 @@ FROM eccr.ecmwf.int/public-ci-images/debian12-base:latest
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc-12 \
     g++-12 \
     gfortran-12 \
+    gfortran \
+    file \
+    libtool \
     libboost-all-dev \
     qt6-base-dev \
     qt6-svg-dev \
