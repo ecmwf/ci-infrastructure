@@ -911,6 +911,9 @@ def fetch_tree_cmd(
     "expanded on the cluster, not on the runner.",
 )
 @click.option("--tar-dir", "tar_dir", required=True, help="Runner-local scratch dir for the transferred tarball")
+@click.option(
+    "--unpack/--no-unpack", default=True, help="Unpack on the cluster, or only send the tarball for a job to unpack"
+)
 @click.option("--dryrun", is_flag=True, default=False, help="Resolve the remote path but transfer nothing")
 def push_tree_cmd(
     site_name: str,
@@ -919,17 +922,21 @@ def push_tree_cmd(
     local_dir: str,
     remote_dir: str,
     tar_dir: str,
+    unpack: bool,
     dryrun: bool,
 ) -> None:
     site = load_site(site_name, config_path=troika_config, user=troika_user)
     resolved = _resolve_reported("push-tree", site._connection, remote_dir)
     _require_nested_remote_path("push-tree", remote_dir, resolved)
-    transfer.push_tree(site._connection, local_dir=local_dir, remote_dir=resolved, tar_dir=tar_dir, dryrun=dryrun)
+    tarball = transfer.push_tree(
+        site._connection, local_dir=local_dir, remote_dir=resolved, tar_dir=tar_dir, unpack=unpack, dryrun=dryrun
+    )
+    target = resolved if unpack else tarball
     if dryrun:
-        print(f"push-tree: dry run; would push {local_dir} -> {resolved}")
+        print(f"push-tree: dry run; would push {local_dir} -> {target}")
         return
-    write_outputs({"remote-dir": resolved})
-    print(f"push-tree: pushed {local_dir} -> {resolved}")
+    write_outputs({"remote-dir": resolved, "tarball": tarball})
+    print(f"push-tree: pushed {local_dir} -> {target}")
 
 
 @main.command(

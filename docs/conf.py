@@ -79,6 +79,7 @@ ghactions_groups = [
         "Build on the cluster. Move trees to and from it. See :doc:`../../hpc`.",
         [
             "build-on-hpc",
+            "checkout-to-hpc",
             "execute-on-hpc-login",
             "submit-to-hpc",
             "push-hpc-tree",
