@@ -1,0 +1,106 @@
+# SPDX-FileCopyrightText: 2026 European Centre for Medium-Range Weather Forecasts (ECMWF)
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Run a job on HPC via SLURM
+description: >
+  Render a Jinja2 template into a SLURM job, submit it via troika, stream its
+  output, and fail when the job fails. The successor of reusable-workflows'
+  ci-hpc-generic. A re-run of the same attempt reattaches to a job that is
+  still in the queue; cancelling the step cancels the job.
+
+inputs:
+  template:
+    description: 'Job body, a Jinja2 template rendered with template-data; it runs under set -ex'
+    required: true
+  template-data:
+    description: 'YAML mapping the template is rendered with. A name the template reads and this does not define fails.'
+    required: false
+    default: ''
+  sbatch-options:
+    description: '#SBATCH directives, one per line'
+    required: false
+    default: ''
+  site:
+    description: 'Troika site to submit to (a site name in troika-config.yml)'
+    required: false
+    default: hpc-batch
+  remote-work-dir:
+    description: >
+      Cluster dir for the job output and the submit lock, e.g. vars.HPC_CI_REMOTE_WORK_DIR;
+      a quoted $SCRATCH is expanded remotely.
+    required: true
+  job-dir:
+    description: 'Directory the job starts in on the compute node. Empty uses $TMPDIR.'
+    required: false
+    default: ''
+  troika-user:
+    description: 'Remote/scheduler user for troika. Empty lets ssh/troika decide.'
+    required: false
+    default: ''
+  troika-config:
+    description: 'Path to a troika config. Empty uses the one packaged with ci-infrastructure.'
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
+
+    # Per run, attempt, and job content: a re-run reattaches, while two calls in one run do not collide.
+    - name: Name the job
+      id: name
+      shell: bash
+      env:
+        CI_HPC_TEMPLATE: ${{ inputs.template }}
+        CI_HPC_TEMPLATE_DATA: ${{ inputs.template-data }}
+        CI_HPC_SBATCH_OPTIONS: ${{ inputs.sbatch-options }}
+        SITE: ${{ inputs.site }}
+        JOB_DIR: ${{ inputs.job-dir }}
+      run: |
+        set -euo pipefail
+        key="$(printf '%s\0' "$GITHUB_JOB" "$CI_HPC_TEMPLATE" "$CI_HPC_TEMPLATE_DATA" "$CI_HPC_SBATCH_OPTIONS" "$SITE" "$JOB_DIR" | sha256sum | cut -c1-12)"
+        echo "name=run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${key}" >> "$GITHUB_OUTPUT"
+
+    - name: Submit the job and wait
+      shell: bash
+      env:
+        NAME: ${{ steps.name.outputs.name }}
+        CI_HPC_TEMPLATE: ${{ inputs.template }}
+        CI_HPC_TEMPLATE_DATA: ${{ inputs.template-data }}
+        CI_HPC_SBATCH_OPTIONS: ${{ inputs.sbatch-options }}
+        SITE: ${{ inputs.site }}
+        REMOTE_WORK_DIR_INPUT: ${{ inputs.remote-work-dir }}
+        JOB_DIR: ${{ inputs.job-dir }}
+        TROIKA_CONFIG: ${{ inputs.troika-config }}
+        TROIKA_USER: ${{ inputs.troika-user }}
+      run: |
+        set -euo pipefail
+        if [ -z "$REMOTE_WORK_DIR_INPUT" ]; then
+          echo "::error::remote-work-dir is empty. Set vars.HPC_CI_REMOTE_WORK_DIR (e.g. '\$SCRATCH/github-ci')." >&2
+          exit 1
+        fi
+        # Template, data, and directives travel in the CI_HPC_* environment, not argv.
+        args=(--site "$SITE" --name "$NAME" --remote-work-dir "$REMOTE_WORK_DIR_INPUT")
+        if [ -n "$JOB_DIR" ]; then args+=(--job-dir "$JOB_DIR"); fi
+        if [ -n "$TROIKA_CONFIG" ]; then args+=(--troika-config "$TROIKA_CONFIG"); fi
+        if [ -n "$TROIKA_USER" ]; then args+=(--troika-user "$TROIKA_USER"); fi
+        "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc run "${args[@]}"
+
+    # A cancelled step's process gets no signal through the container hook, so its SLURM job would run on.
+    - name: Cancel the SLURM job
+      if: cancelled()
+      shell: bash
+      env:
+        NAME: ${{ steps.name.outputs.name }}
+        SITE: ${{ inputs.site }}
+        REMOTE_WORK_DIR_INPUT: ${{ inputs.remote-work-dir }}
+        TROIKA_CONFIG: ${{ inputs.troika-config }}
+        TROIKA_USER: ${{ inputs.troika-user }}
+      run: |
+        set -euo pipefail
+        args=(--site "$SITE" --artifact-name "$NAME" --remote-work-dir "$REMOTE_WORK_DIR_INPUT")
+        if [ -n "$TROIKA_CONFIG" ]; then args+=(--troika-config "$TROIKA_CONFIG"); fi
+        if [ -n "$TROIKA_USER" ]; then args+=(--troika-user "$TROIKA_USER"); fi
+        "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc cancel "${args[@]}"

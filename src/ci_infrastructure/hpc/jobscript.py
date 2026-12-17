@@ -324,6 +324,34 @@ def render_job_template(
     return rendered
 
 
+def render_generic_job(
+    *, template: str, template_data: Mapping[str, Any], sbatch_options: str = "", job_dir: str = ""
+) -> str:
+    """What reusable-workflows' ci-hpc-generic submitted: the ``#SBATCH`` lines, then ``template``
+    rendered with ``template_data``, run under ``set -ex`` in ``job_dir`` (default ``$TMPDIR``)."""
+    env = jinja2.Environment(
+        undefined=jinja2.StrictUndefined,
+        autoescape=False,
+        trim_blocks=True,
+        lstrip_blocks=True,
+        keep_trailing_newline=True,
+    )
+    try:
+        body = env.from_string(template).render(**template_data)
+    except jinja2.TemplateSyntaxError as exc:
+        raise JobTemplateError(f"template:{exc.lineno}: {exc.message}") from exc
+    except jinja2.UndefinedError as exc:
+        raise JobTemplateError(f"template: {exc.message}; template-data defines {sorted(template_data)}") from exc
+    if not body.strip():
+        raise JobTemplateError("template renders nothing")
+    header = [line.strip() for line in sbatch_options.splitlines() if line.strip()]
+    if bad := [line for line in header if not line.startswith("#")]:
+        raise JobTemplateError(f"sbatch-options may only hold #SBATCH directives and comments, not {bad}")
+    # ci-hpc-generic's `set -ex`, not the wrapper's strict mode.
+    preamble = ["set +u +o pipefail", "set -x", f'cd "{job_dir or "${TMPDIR:-/tmp}"}"']
+    return "\n".join(["#!/bin/bash", *header, "", *preamble, body])
+
+
 def _split_header(repo_script: str) -> tuple[str, list[str], list[str]]:
     """(shebang, leading blank/``#`` block, body)."""
     lines = repo_script.splitlines()
@@ -409,8 +437,8 @@ def render_job_script(
     *,
     repo_script: str,
     output_path: str,
-    cmake_prefix_path: str,
-    install_path: str,
+    cmake_prefix_path: str = "",
+    install_path: str | None = None,
     job_name: str | None = None,
     staging_dir: str | None = None,
     run_id: str | None = None,
@@ -441,7 +469,8 @@ def render_job_script(
     out.append("set -euo pipefail")
     if ships_deps and run_id is not None:
         out.append(f'export CI_DEPS_DIR="${{TMPDIR:-/tmp}}/ci-deps-{run_id}"')
-    out.append(f'export CMAKE_PREFIX_PATH="{cmake_prefix_path}${{CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}}"')
+    if cmake_prefix_path:
+        out.append(f'export CMAKE_PREFIX_PATH="{cmake_prefix_path}${{CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}}"')
     # For dlopen (findlibs); linked code finds its deps by RPATH. Missing dirs are harmless.
     lib_dirs = ":".join(f"{p}/lib64:{p}/lib" for p in cmake_prefix_path.split(":") if p)
     if lib_dirs:
@@ -449,8 +478,9 @@ def render_job_script(
     if path_dirs:
         out.append(f'export PATH="{":".join(path_dirs)}:$PATH"')
     out.extend(f'export {name}="{value}"' for name, value in (dep_env or {}).items())
-    out.append(f'export CI_INSTALL_PREFIX="{install_path}"')
-    out.append(f'export CI_INSTALL_ARCHIVE="{install_archive_path(install_path)}"')
+    if install_path is not None:
+        out.append(f'export CI_INSTALL_PREFIX="{install_path}"')
+        out.append(f'export CI_INSTALL_ARCHIVE="{install_archive_path(install_path)}"')
     if packages:
         out.append(f'export CI_INSTALL_ROOT="{install_path}"')
     for key, value in (env or {}).items():

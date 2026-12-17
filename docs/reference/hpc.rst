@@ -280,3 +280,40 @@ so quote a ``$SCRATCH/…`` path in a shell.
 
 :action:`remove-hpc-tree` goes last and without ``if:``,
 so that a failed job keeps its trees for debugging until the nightly cleanup.
+
+Running a job
+-------------
+
+:action:`run-on-hpc` submits any job, not a build:
+it renders ``template`` with ``template-data``, puts the ``sbatch-options`` above it,
+and starts it in ``job-dir`` (``$TMPDIR`` if empty).
+It ships no source, publishes nothing, and needs no S3;
+a job that wants the repository fetches it itself.
+The job output streams into the step log, and a failed job fails the step.
+The job is named after the run, the attempt, and a hash of the inputs,
+so a re-run of the attempt reattaches to it,
+while two calls in one run, e.g. from a matrix, get a job each;
+cancelling the step cancels the job.
+
+.. code:: yaml
+
+   - uses: ecmwf/ci-infrastructure/actions/run-on-hpc@main
+     with:
+       remote-work-dir: ${{ vars.HPC_CI_REMOTE_WORK_DIR }}
+       template-data: |
+         python: "3.12"
+       template: |
+         module load python3/{{ python }}
+         python3 --version
+       sbatch-options: |
+         #SBATCH --qos=nf
+         #SBATCH --time=00:10:00
+
+It replaces ``ecmwf/reusable-workflows/ci-hpc-generic``, which needs ``build-package-hpc`` installed on the runner.
+To move a step over, rename ``troika_user``, ``template_data`` and ``sbatch_options``
+to ``troika-user``, ``template-data`` and ``sbatch-options``,
+``workdir`` to ``job-dir`` and ``output_dir`` to ``remote-work-dir``, which is now required.
+``troika-user`` may stay empty when the runner's ssh configuration names the user.
+Two things differ:
+a name the template reads and ``template-data`` does not define fails instead of rendering empty,
+and the values are inserted as they are, where ``ci-hpc-generic`` escaped them as HTML.
