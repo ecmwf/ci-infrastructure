@@ -253,6 +253,68 @@ dispatched with ``dryrun: true`` it only lists them.
 The same workflow deletes the oldest-written S3 objects
 once a bucket holds more than half of its assumed quota (artifacts 800 GB, sccache 150 GB, deploy 100 GB).
 
+Running a command on the cluster
+--------------------------------
+
+Two actions run a command on the cluster as ``run:`` does on the runner:
+:action:`execute-on-hpc-login` on a login node, for short work such as installing or a module file,
+and :action:`submit-to-hpc` as a SLURM job, for builds and tests.
+Both take inline bash in ``run``, or a script on the runner in ``script`` with its ``args``,
+and load ``modules``, export ``env``, and change to ``working-directory`` first.
+``env`` values arrive as given.
+``working-directory`` may name cluster variables such as ``$HPCPERM``,
+and so may an argument made only of letters, digits, and ``_ / . - = : + @ , $ { }``;
+any other argument arrives as given, so no value can run a command.
+
+Like ``run:`` on the runner, each job runs in a directory of its own:
+``<work dir>/runs/<repo>-<run id>-<attempt>-<job>-<matrix index>``, created if missing,
+which is also where :action:`checkout-to-hpc` checks out by default.
+The work dir comes from ``HPC_CI_REMOTE_WORK_DIR``, which a workflow sets once,
+since an action cannot read ``vars``.
+``cleanup: true`` removes the directory after the command succeeds;
+put it on the last step that uses it.
+After a failure the directory is kept for debugging,
+and the nightly cleanup removes it a day later, for citester.
+``cleanup`` removes nothing else: with another ``working-directory`` it fails,
+and :action:`remove-hpc-tree` removes any directory.
+
+.. code:: yaml
+
+   env:
+     HPC_CI_REMOTE_WORK_DIR: ${{ vars.HPC_CI_REMOTE_WORK_DIR }}
+
+   # ... in a job:
+   - uses: ecmwf/ci-infrastructure/actions/checkout-to-hpc@main
+     with:
+       site: ac-batch
+   - uses: ecmwf/ci-infrastructure/actions/submit-to-hpc@main
+     with:
+       site: ac-batch
+       modules: python3
+       sbatch: |
+         --time=00:10:00
+         --qos=nf
+       run: ./build.sh tests
+       cleanup: true
+
+:action:`execute-on-hpc-login` sends the program over ssh's standard input,
+so it is neither on a command line nor on the cluster's disk.
+That makes it the place for secrets on the cluster: ``env: TOKEN=${{ secrets.TOKEN }}``.
+While the command runs, the value is in its environment,
+and other CI jobs run as the same user,
+so pass short-lived tokens, such as ``github.token`` or one from :action:`mint-token`.
+:action:`submit-to-hpc` writes the program into the job script on the cluster,
+so its ``run`` and ``env`` must hold no secrets.
+
+:action:`submit-to-hpc` streams the job's output to the step log
+and fails the step when the job fails or the wait times out;
+a timeout, like cancelling the workflow, cancels the job.
+Its script and output are kept in the work dir's ``hpc-jobs`` after a failure
+and removed after a success.
+
+To migrate from ``ci-hpc-generic``, move the template into ``run``,
+its ``#SBATCH`` lines into ``sbatch``, and drop ``troika_user``.
+
 Moving directories
 ------------------
 
