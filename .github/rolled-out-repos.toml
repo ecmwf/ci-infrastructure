@@ -37,6 +37,7 @@ title = "Regenerate downstream-CI workflows"
 [repos.qubed]
 [repos.skinnywms]
 [repos.plume]
+[repos.plume-plugin-extreme-events]
 [repos.odc]
 [repos.zfdb]
 [repos.conflator]
