@@ -400,8 +400,9 @@ def test_gc_sweeps_every_tree_a_build_creates() -> None:
     build_dirs = {str(PurePosixPath(p).parent) for p in RemotePaths.derive("/scratch/ci", "art")}
     swept = {f"/scratch/ci/{sub}" for sub in GC_SUBDIRS}
     assert build_dirs <= swept, f"unswept build trees: {sorted(build_dirs - swept)}"
-    # transfer-e2e holds smoke-test-hpc.yml's per-run trees, left behind on failure on purpose.
-    assert swept - build_dirs == {"/scratch/ci/transfer-e2e"}
+    # transfer-e2e holds smoke-test-hpc.yml's per-run trees, runs those of the HPC run actions; both are
+    # left behind on failure on purpose.
+    assert swept - build_dirs == {"/scratch/ci/transfer-e2e", "/scratch/ci/runs"}
 
 
 class _LocalConn:
@@ -515,6 +516,7 @@ def test_submit_wait_rejects_an_unsafe_run_id(tmp_path: Path, bad: str) -> None:
 def test_every_cli_command_dispatches_through_the_group() -> None:
     """The composite actions call these names verbatim."""
     expected = {"submit-wait", "cancel", "gc", "fetch-tree", "push-tree", "remove-tree", "render"}
+    expected |= {"exec-login", "submit-run", "cancel-run"}
     assert set(orch.main.commands) == expected
     runner = CliRunner()
     for name in sorted(expected):

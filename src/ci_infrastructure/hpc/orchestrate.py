@@ -21,6 +21,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
@@ -32,7 +33,7 @@ import click
 from .. import s3_store
 from .._errors import CIError
 from .._github_api import EXECUTION_HPC_ATOS, write_outputs
-from . import jobscript, transfer
+from . import jobscript, login, transfer
 from .site import SlurmSiteLike, ensure_batch_site, load_site, resolve_remote_path
 
 ACTIVE_STATES: Final = frozenset(
@@ -338,7 +339,7 @@ def parse_job_env(lines: str) -> dict[str, str]:
 
 
 #: Swept at maxdepth 1 by age. "transfer-e2e" holds smoke-test-hpc.yml's trees.
-GC_SUBDIRS: Final = ("staging", "install", "hpc-jobs", "locks", "transfer-e2e")
+GC_SUBDIRS: Final = ("staging", "install", "hpc-jobs", "locks", "transfer-e2e", "runs")
 
 
 def run_gc(conn: Any, *, remote_work_dir: str, older_than_days: int, dryrun: bool = False) -> None:
@@ -398,8 +399,10 @@ def _install_cancel_handler(site: SlurmSiteLike, script_path: Path, output: str,
     signal.signal(signal.SIGINT, handler)
 
 
-def stop_local_submitters(artifact_name: str, *, proc_root: Path = Path("/proc"), timeout: float = 30.0) -> None:
-    """SIGTERM this artifact's submit-wait processes and wait for them to exit.
+def stop_local_submitters(
+    artifact_name: str, *, command: str = "submit-wait", proc_root: Path = Path("/proc"), timeout: float = 30.0
+) -> None:
+    """SIGTERM this artifact's (or job name's) ``command`` processes and wait for them to exit.
 
     A cancelled container step leaves its process running without a signal; stopped here, it can no
     longer submit after the cancel, and one that already submitted cancels its own job.
@@ -410,10 +413,10 @@ def stop_local_submitters(artifact_name: str, *, proc_root: Path = Path("/proc")
             argv = cmdline.read_bytes().split(b"\0")
         except OSError:
             continue
-        if b"submit-wait" in argv and artifact_name.encode() in argv and int(cmdline.parent.name) != os.getpid():
+        if command.encode() in argv and artifact_name.encode() in argv and int(cmdline.parent.name) != os.getpid():
             pids.append(int(cmdline.parent.name))
     for pid in pids:
-        print(f"cancel: stopping submit-wait (pid {pid})")
+        print(f"cancel: stopping {command} (pid {pid})")
         try:
             os.kill(pid, signal.SIGTERM)
         except ProcessLookupError:
@@ -957,6 +960,225 @@ def remove_tree_cmd(
         print(f"remove-tree: dry run; would remove {resolved}")
         return
     print(f"remove-tree: removed {resolved}")
+
+
+def _program_options(command: Callable[..., Any]) -> Callable[..., Any]:
+    """``run`` and ``env`` are read from the environment too, keeping secrets off the runner's command lines."""
+    for option in reversed(
+        [
+            click.option("--site", "site_name", required=True, help="Troika site name (see troika-config.yml)"),
+            click.option("--troika-config", "troika_config", default=None, help="Path to troika config"),
+            click.option("--run", "run", default="", envvar="HPC_RUN", help="Inline bash; or --script"),
+            click.option("--script", "script", default="", help="Runner-local bash script; or --run"),
+            click.option(
+                "--args", "args", default="", help="Arguments, split like a shell does; $VAR expands on the cluster"
+            ),
+            click.option("--modules", "modules", default="", help="Modules loaded first"),
+            click.option(
+                "--env", "job_env", default="", envvar="HPC_ENV", help="KEY=VALUE lines; $VAR expands on the cluster"
+            ),
+            click.option(
+                "--working-directory",
+                "working_directory",
+                default="",
+                help="Cluster directory to cd into; empty: the run's directory, created if missing",
+            ),
+            click.option(
+                "--cleanup", is_flag=True, default=False, help="After a success, remove the run's default directory"
+            ),
+            click.option(
+                "--remote-work-dir",
+                "remote_work_dir",
+                default="",
+                envvar="HPC_CI_REMOTE_WORK_DIR",
+                help="Cluster work dir, e.g. '$SCRATCH/github-ci'; holds runs/ and hpc-jobs/",
+            ),
+            click.option("--dryrun", is_flag=True, default=False, help="Print the program; run nothing"),
+        ]
+    ):
+        command = option(command)
+    return command
+
+
+def _working_directory(working_directory: str, remote_work_dir: str) -> tuple[str, bool]:
+    """(directory, whether to create it): an explicit one must exist."""
+    if working_directory:
+        return working_directory, False
+    return login.default_run_dir(remote_work_dir, os.environ), True
+
+
+def _cleanup_target(command: str, conn: Any, working_directory: str, remote_work_dir: str) -> str:
+    """The resolved run directory. Refused for any other, as removing a given directory is too easily wrong."""
+    default = login.default_run_dir(remote_work_dir, os.environ)
+    resolved = _resolve_reported(command, conn, working_directory)
+    if working_directory != default and resolved != resolve_remote_path(conn, default):
+        raise CIError(
+            f"{command}: cleanup removes only the run's default directory ({default}), "
+            f"not {working_directory!r}; use remove-hpc-tree for that."
+        )
+    _require_nested_remote_path(command, working_directory, resolved)
+    return resolved
+
+
+def _body(run: str, script: str) -> str:
+    if script and not Path(script).is_file():
+        raise CIError(f"--script does not exist: {script}")
+    return login.body_of(run=run, script_text=Path(script).read_text() if script else "")
+
+
+@main.command("exec-login", help="Run a program in a login shell on the cluster; it travels over ssh's stdin.")
+@_program_options
+def exec_login(
+    site_name: str,
+    troika_config: str | None,
+    run: str,
+    script: str,
+    args: str,
+    modules: str,
+    job_env: str,
+    working_directory: str,
+    cleanup: bool,
+    remote_work_dir: str,
+    dryrun: bool,
+) -> None:
+    body = _body(run, script)
+    env = parse_job_env(job_env)
+    argv = shlex.split(args)
+    directory, create = _working_directory(working_directory, remote_work_dir)
+
+    def program(values: Mapping[str, str]) -> str:
+        return login.login_program(
+            body=body, modules=modules, env=values, working_directory=directory, create=create, args=argv
+        )
+
+    if dryrun:
+        print(program({name: "***" for name in env}), end="")
+        return
+    site = load_site(site_name, config_path=troika_config)
+    target = _cleanup_target("execute-on-hpc-login", site._connection, directory, remote_work_dir) if cleanup else None
+    returncode = login.execute(site._connection, program(env))
+    if returncode != 0:
+        print(f"::error::execute-on-hpc-login: exit status {returncode} on {site_name}")
+        sys.exit(returncode)
+    if target:
+        transfer.remove_tree(site._connection, remote_dir=target)
+        print(f"execute-on-hpc-login: removed {target}")
+
+
+@main.command("submit-run", help="Submit a program as a SLURM job, stream its output and wait for it.")
+@_program_options
+@click.option("--sbatch", "sbatch", default="", help="#SBATCH lines, or bare options such as --qos=nf")
+@click.option("--job-name", "job_name", required=True, help="Unique SLURM job name; cancel-run finds the job by it")
+@click.option("--timeout", "timeout_minutes", type=int, default=_DEFAULT_WAIT_TIMEOUT // 60, help="Minutes to wait")
+def submit_run(
+    site_name: str,
+    troika_config: str | None,
+    run: str,
+    script: str,
+    args: str,
+    modules: str,
+    job_env: str,
+    working_directory: str,
+    cleanup: bool,
+    remote_work_dir: str,
+    dryrun: bool,
+    sbatch: str,
+    job_name: str,
+    timeout_minutes: int,
+) -> None:
+    body = _body(run, script)
+    env = parse_job_env(job_env)
+    login.check_job_name(job_name)
+    if not remote_work_dir:
+        raise CIError(
+            "submit-run: no work dir for the job script and output: set HPC_CI_REMOTE_WORK_DIR: "
+            "${{ vars.HPC_CI_REMOTE_WORK_DIR }} in the workflow's env, or pass remote-work-dir"
+        )
+    directory, create = _working_directory(working_directory, remote_work_dir)
+    site = load_site(site_name, config_path=troika_config)
+    if not dryrun:
+        ensure_batch_site(site, site_name)
+    target = _cleanup_target("submit-run", site._connection, directory, remote_work_dir) if cleanup else None
+    work_dir = _resolve_reported("submit-run", site._connection, remote_work_dir)
+    _require_nested_remote_path("submit-run", remote_work_dir, work_dir)
+    jobs_dir = f"{work_dir}/hpc-jobs"
+    output = f"{jobs_dir}/{job_name}.out"
+    rendered = login.job_script(
+        body=body,
+        args=shlex.split(args),
+        sbatch=sbatch,
+        output=output,
+        job_name=job_name,
+        modules=modules,
+        env=env,
+        working_directory=directory,
+        create=create,
+    )
+    print(f"::group::Job script for {job_name}")
+    print(rendered, end="")
+    print("::endgroup::")
+    with tempfile.TemporaryDirectory() as tmp:
+        script_path = Path(tmp) / f"{job_name}.sh"
+        write_job_script(script_path, rendered)
+        jid, action = submit_or_reattach(
+            site=site, script_path=script_path, user=None, output=output, job_name=job_name, dryrun=dryrun
+        )
+    if dryrun:
+        print("submit-run: dry run complete (no job submitted).")
+        return
+
+    _install_cancel_handler(site, script_path, output, jid)
+    print(f"submit-run: {action} job {jid} on site '{site_name}'. Waiting for completion...")
+    print(f"submit-run: --- live job output ({output}) ---")
+    streamer = _stream_job_output(site._connection, output, jid)
+    try:
+        verdict = wait_for_job(
+            sentinel_waiter=_remote_sentinel_waiter(site._connection, output, jid),
+            state_getter=lambda: site._get_state(jid, strict=False),
+            timeout=timeout_minutes * 60,
+            on_tick=_StatusReporter(site._connection, jid),
+            tick_interval=_STATUS_INTERVAL,
+        )
+    finally:
+        _stop_stream(streamer)
+    print("submit-run: --- end live job output ---")
+    if verdict in ("VANISHED", "TIMEOUT"):
+        _echo_remote_output(site._connection, output)
+    if verdict == "TIMEOUT":
+        try:
+            _, status = cancel_job(site=site, script_path=script_path, output=output, jid=jid)
+            print(f"submit-run: cancelled job {jid} after the timeout (status: {status}).")
+        except Exception as exc:  # noqa: BLE001 - the timeout is the error to report
+            print(f"::warning::submit-run: could not cancel job {jid} after the timeout: {exc}")
+    if verdict == "SUCCESS":
+        # troika copies the script next to the output.
+        site._connection.execute(["rm", "-f", output, f"{jobs_dir}/{job_name}.sh"]).communicate()
+        print(f"submit-run: job {jid} finished successfully.")
+        if target:
+            transfer.remove_tree(site._connection, remote_dir=target)
+            print(f"submit-run: removed {target}")
+        return
+    detail = {
+        "FAILURE": "the job exited non-zero",
+        "VANISHED": "the job left the scheduler without reporting (killed / cancelled / node failure)",
+        "TIMEOUT": f"the wait timed out after {timeout_minutes} minutes",
+    }[verdict]
+    raise CIError(f"HPC job {jid} ({job_name}) did not succeed: {detail}. Job output: {output}")
+
+
+@main.command("cancel-run", help="Cancel the job submit-run submitted (used on workflow cancellation).")
+@click.option("--site", "site_name", required=True, help="Troika site name (see troika-config.yml)")
+@click.option("--troika-config", "troika_config", default=None, help="Path to troika config")
+@click.option("--job-name", "job_name", required=True, help="The job name given to submit-run")
+def cancel_run(site_name: str, troika_config: str | None, job_name: str) -> None:
+    stop_local_submitters(job_name, command="submit-run")
+    site = load_site(site_name, config_path=troika_config)
+    found = find_active_job_by_name(site._connection, job_name=login.check_job_name(job_name), user=None)
+    if found is None:
+        print(f"cancel-run: no active job named '{job_name}'; nothing to cancel.")
+        return
+    _, status = cancel_job(site=site, script_path=Path(f"{job_name}.sh"), output="", jid=found)
+    print(f"cancel-run: requested cancellation of job {found} ({job_name}) (status: {status}).")
 
 
 if __name__ == "__main__":
