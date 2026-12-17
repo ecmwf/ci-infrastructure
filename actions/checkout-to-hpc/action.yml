@@ -13,8 +13,12 @@ inputs:
     description: 'Troika site name (see troika-config.yml), e.g. hpc-batch or lumi'
     required: true
   remote-dir:
-    description: 'Destination directory on the cluster (may name cluster variables like $SCRATCH)'
-    required: true
+    description: >
+      Destination directory on the cluster (may name cluster variables like
+      $SCRATCH). Empty is the run's directory, $SCRATCH/github-ci/runs/<repo>-<run
+      id>-<attempt>, where execute-on-hpc-login and submit-to-hpc run by default.
+    required: false
+    default: ''
   unpack:
     description: >
       'false' sends only the tarball (output tarball), for a job to unpack on its
@@ -105,10 +109,15 @@ runs:
     # actions/checkout only writes under the workspace.
     - id: local
       shell: bash
+      env:
+        REMOTE_DIR: ${{ inputs.remote-dir }}
       run: |
         set -euo pipefail
         dir=$(mktemp -d "$GITHUB_WORKSPACE/.checkout-to-hpc.XXXXXX")
         echo "path=${dir#"$GITHUB_WORKSPACE/"}" >> "$GITHUB_OUTPUT"
+        # As login.default_run_dir names it; expanded on the cluster.
+        run_dir="\$SCRATCH/github-ci/runs/${GITHUB_REPOSITORY#*/}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        echo "remote-dir=${REMOTE_DIR:-$run_dir}" >> "$GITHUB_OUTPUT"
 
     # No persist-credentials: the tree, .git/config included, goes to the cluster.
     - id: checkout
@@ -137,7 +146,7 @@ runs:
       with:
         site: ${{ inputs.site }}
         local-dir: ${{ github.workspace }}/${{ steps.local.outputs.path }}
-        remote-dir: ${{ inputs.remote-dir }}
+        remote-dir: ${{ steps.local.outputs.remote-dir }}
         unpack: ${{ inputs.unpack }}
 
     - if: always() && steps.local.outputs.path != ''

@@ -339,7 +339,7 @@ def parse_job_env(lines: str) -> dict[str, str]:
 
 
 #: Swept at maxdepth 1 by age. "transfer-e2e" holds smoke-test-hpc.yml's trees.
-GC_SUBDIRS: Final = ("staging", "install", "hpc-jobs", "locks", "transfer-e2e")
+GC_SUBDIRS: Final = ("staging", "install", "hpc-jobs", "locks", "transfer-e2e", "runs")
 
 
 def run_gc(conn: Any, *, remote_work_dir: str, older_than_days: int, dryrun: bool = False) -> None:
@@ -984,12 +984,40 @@ def _program_options(command: Callable[..., Any]) -> Callable[..., Any]:
             click.option(
                 "--env", "job_env", default="", envvar="HPC_ENV", help="KEY=VALUE lines; $VAR expands on the cluster"
             ),
-            click.option("--working-directory", "working_directory", default="", help="Cluster directory to cd into"),
+            click.option(
+                "--working-directory",
+                "working_directory",
+                default="",
+                help="Cluster directory to cd into; empty: the run's directory, created if missing",
+            ),
+            click.option(
+                "--cleanup", is_flag=True, default=False, help="After a success, remove the run's default directory"
+            ),
             click.option("--dryrun", is_flag=True, default=False, help="Print the program; run nothing"),
         ]
     ):
         command = option(command)
     return command
+
+
+def _working_directory(working_directory: str) -> tuple[str, bool]:
+    """(directory, whether to create it): an explicit one must exist."""
+    if working_directory:
+        return working_directory, False
+    return login.default_run_dir(os.environ), True
+
+
+def _cleanup_target(command: str, conn: Any, working_directory: str) -> str:
+    """The resolved run directory. Refused for any other, as removing a given directory is too easily wrong."""
+    default = login.default_run_dir(os.environ)
+    resolved = _resolve_reported(command, conn, working_directory)
+    if working_directory != default and resolved != resolve_remote_path(conn, default):
+        raise CIError(
+            f"{command}: cleanup removes only the run's default directory ({default}), "
+            f"not {working_directory!r}; use remove-hpc-tree for that."
+        )
+    _require_nested_remote_path(command, working_directory, resolved)
+    return resolved
 
 
 def _body(run: str, script: str) -> str:
@@ -1009,24 +1037,31 @@ def exec_login(
     modules: str,
     job_env: str,
     working_directory: str,
+    cleanup: bool,
     dryrun: bool,
 ) -> None:
     body = _body(run, script)
     env = parse_job_env(job_env)
     argv = shlex.split(args)
-    if dryrun:
-        masked = {name: "***" for name in env}
-        print(
-            login.login_program(body=body, modules=modules, env=masked, working_directory=working_directory, args=argv),
-            end="",
+    directory, create = _working_directory(working_directory)
+
+    def program(values: Mapping[str, str]) -> str:
+        return login.login_program(
+            body=body, modules=modules, env=values, working_directory=directory, create=create, args=argv
         )
+
+    if dryrun:
+        print(program({name: "***" for name in env}), end="")
         return
-    program = login.login_program(body=body, modules=modules, env=env, working_directory=working_directory, args=argv)
     site = load_site(site_name, config_path=troika_config)
-    returncode = login.execute(site._connection, program)
+    target = _cleanup_target("execute-on-hpc-login", site._connection, directory) if cleanup else None
+    returncode = login.execute(site._connection, program(env))
     if returncode != 0:
         print(f"::error::execute-on-hpc-login: exit status {returncode} on {site_name}")
         sys.exit(returncode)
+    if target:
+        transfer.remove_tree(site._connection, remote_dir=target)
+        print(f"execute-on-hpc-login: removed {target}")
 
 
 @main.command("submit-run", help="Submit a program as a SLURM job, stream its output and wait for it.")
@@ -1049,6 +1084,7 @@ def submit_run(
     modules: str,
     job_env: str,
     working_directory: str,
+    cleanup: bool,
     dryrun: bool,
     sbatch: str,
     job_name: str,
@@ -1058,9 +1094,11 @@ def submit_run(
     body = _body(run, script)
     env = parse_job_env(job_env)
     login.check_job_name(job_name)
+    directory, create = _working_directory(working_directory)
     site = load_site(site_name, config_path=troika_config)
     if not dryrun:
         ensure_batch_site(site, site_name)
+    target = _cleanup_target("submit-run", site._connection, directory) if cleanup else None
     work_dir = _resolve_reported("submit-run", site._connection, remote_work_dir)
     _require_nested_remote_path("submit-run", remote_work_dir, work_dir)
     jobs_dir = f"{work_dir}/hpc-jobs"
@@ -1073,7 +1111,8 @@ def submit_run(
         job_name=job_name,
         modules=modules,
         env=env,
-        working_directory=working_directory,
+        working_directory=directory,
+        create=create,
     )
     print(f"::group::Job script for {job_name}")
     print(rendered, end="")
@@ -1109,6 +1148,9 @@ def submit_run(
         # troika copies the script next to the output.
         site._connection.execute(["rm", "-f", output, f"{jobs_dir}/{job_name}.sh"]).communicate()
         print(f"submit-run: job {jid} finished successfully.")
+        if target:
+            transfer.remove_tree(site._connection, remote_dir=target)
+            print(f"submit-run: removed {target}")
         return
     detail = {
         "FAILURE": "the job exited non-zero",

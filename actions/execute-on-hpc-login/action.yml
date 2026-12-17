@@ -35,9 +35,20 @@ inputs:
     required: false
     default: ''
   working-directory:
-    description: 'Cluster directory to run in (may name cluster variables). Empty runs in $HOME, as ssh does.'
+    description: >
+      Cluster directory to run in (may name cluster variables). Empty is the
+      run's directory, $SCRATCH/github-ci/runs/<repo>-<run id>-<attempt>, shared
+      by the run's jobs, where checkout-to-hpc checks out by default; it is
+      created if missing.
     required: false
     default: ''
+  cleanup:
+    description: >
+      'true' removes the run's directory after a success, and fails for any
+      other working-directory. After a failure it is kept for debugging; the
+      nightly cleanup of citester's scratch reclaims it.
+    required: false
+    default: 'false'
   troika-config:
     description: 'Path to a troika config. Empty uses the one packaged with ci-infrastructure.'
     required: false
@@ -62,6 +73,7 @@ runs:
         ARGS: ${{ inputs.args }}
         MODULES: ${{ inputs.modules }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        CLEANUP: ${{ inputs.cleanup }}
         TROIKA_CONFIG: ${{ inputs.troika-config }}
         DRYRUN: ${{ inputs.dryrun }}
       run: |
@@ -70,5 +82,6 @@ runs:
         args=(--site "$SITE" --args "$ARGS" --modules "$MODULES" --working-directory "$WORKING_DIRECTORY")
         if [ -n "$SCRIPT" ]; then args+=(--script "$SCRIPT"); fi
         if [ -n "$TROIKA_CONFIG" ]; then args+=(--troika-config "$TROIKA_CONFIG"); fi
+        if [ "$CLEANUP" = true ]; then args+=(--cleanup); fi
         if [ -n "$DRYRUN" ]; then args+=(--dryrun); fi
         "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc exec-login "${args[@]}"

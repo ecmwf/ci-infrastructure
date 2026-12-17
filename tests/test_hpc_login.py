@@ -16,8 +16,18 @@ from click.testing import CliRunner
 from conftest import FakeProc
 
 from ci_infrastructure._errors import CIError
-from ci_infrastructure.hpc import login
+from ci_infrastructure.hpc import login, transfer
 from ci_infrastructure.hpc import orchestrate as orch
+
+RUN_DIR = "$SCRATCH/github-ci/runs/repo-7-2"
+ACTIONS = Path(__file__).resolve().parents[1] / "actions"
+
+
+@pytest.fixture(autouse=True)
+def _a_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "ecmwf/repo")
+    monkeypatch.setenv("GITHUB_RUN_ID", "7")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
 
 
 class RecordingShell:
@@ -43,6 +53,28 @@ def test_prologue_loads_modules_before_set_u_then_exports_and_cds() -> None:
         'set -- "a b" "$P"',
     ]
     assert login.prologue() == ["set -euo pipefail"]
+
+
+def test_the_default_working_directory_is_the_runs_and_is_created() -> None:
+    run = {"GITHUB_REPOSITORY": "ecmwf/repo", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "2"}
+    assert login.default_run_dir(run) == RUN_DIR
+    assert login.prologue(working_directory=RUN_DIR, create=True)[-2:] == [
+        f'mkdir -p -- "{RUN_DIR}"',
+        f'cd -- "{RUN_DIR}"',
+    ]
+    with pytest.raises(CIError, match="GITHUB_RUN_ID"):
+        login.default_run_dir({"GITHUB_REPOSITORY": "ecmwf/repo"})
+
+
+def test_checkout_to_hpc_defaults_to_the_same_run_directory() -> None:
+    action = (ACTIONS / "checkout-to-hpc" / "action.yml").read_text()
+    assert f'"\\{login.RUNS_DIR}/${{GITHUB_REPOSITORY#*/}}-${{GITHUB_RUN_ID}}-${{GITHUB_RUN_ATTEMPT}}"' in action
+
+
+def test_the_nightly_gc_sweeps_the_run_directories() -> None:
+    # The GC sweeps vars.HPC_CI_REMOTE_WORK_DIR, $SCRATCH/github-ci.
+    parent, _, name = login.RUNS_DIR.rpartition("/")
+    assert (parent, name in orch.GC_SUBDIRS) == ("$SCRATCH/github-ci", True)
 
 
 @pytest.mark.parametrize(
@@ -83,6 +115,52 @@ def test_exec_login_dryrun_masks_env_values(monkeypatch: pytest.MonkeyPatch) -> 
     assert result.exit_code == 0, result.output
     assert 'export TOKEN="***"' in result.output
     assert "s3cret" not in result.output
+    assert f'cd -- "{RUN_DIR}"' in result.output
+
+
+def _login_site(monkeypatch: pytest.MonkeyPatch, returncode: int) -> list[Any]:
+    """Records ("run", program) and ("remove", dir); $SCRATCH resolves to /scratch."""
+    calls: list[Any] = []
+    monkeypatch.setattr(orch, "load_site", lambda *_a, **_k: _Site(None))
+    monkeypatch.setattr(orch, "resolve_remote_path", lambda _conn, path: path.replace("$SCRATCH", "/scratch"))
+
+    def execute(_conn: Any, program: str) -> int:
+        calls.append(("run", program))
+        return returncode
+
+    monkeypatch.setattr(login, "execute", execute)
+    monkeypatch.setattr(transfer, "remove_tree", lambda _conn, remote_dir: calls.append(("remove", remote_dir)))
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("working_directory", "returncode", "removed"),
+    [("", 0, True), ("/scratch/github-ci/runs/repo-7-2", 0, True), ("", 3, False)],
+    ids=["default", "default-resolved", "failure-keeps-it"],
+)
+def test_exec_login_cleanup_removes_the_run_directory_after_a_success(
+    monkeypatch: pytest.MonkeyPatch, working_directory: str, returncode: int, removed: bool
+) -> None:
+    calls = _login_site(monkeypatch, returncode)
+    argv = ["exec-login", "--site", "ac-batch", "--run", "make", "--cleanup"]
+    if working_directory:
+        argv += ["--working-directory", working_directory]
+    result = CliRunner().invoke(orch.main, argv)
+    assert result.exit_code == returncode, result.output
+    assert [c[0] for c in calls] == (["run", "remove"] if removed else ["run"])
+    if removed:
+        assert calls[-1] == ("remove", "/scratch/github-ci/runs/repo-7-2")
+
+
+def test_cleanup_fails_for_any_other_directory_before_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _login_site(monkeypatch, 0)
+    result = CliRunner().invoke(
+        orch.main,
+        ["exec-login", "--site", "ac-batch", "--run", "make", "--working-directory", "$HPCPERM/x", "--cleanup"],
+    )
+    assert result.exit_code != 0
+    assert "only the run's default directory" in result.output
+    assert calls == []
 
 
 def test_exec_login_exits_with_the_remote_status(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,6 +227,7 @@ class _Site:
 @pytest.mark.parametrize("verdict", ["SUCCESS", "FAILURE"])
 def test_submit_run_cleans_up_only_after_a_success(monkeypatch: pytest.MonkeyPatch, verdict: str) -> None:
     removed: list[list[str]] = []
+    monkeypatch.setattr(transfer, "remove_tree", lambda _conn, remote_dir: removed.append(["tree", remote_dir]))
 
     class Conn:
         def execute(self, argv: Sequence[str], **_: Any) -> FakeProc:
@@ -172,15 +251,16 @@ def test_submit_run_cleans_up_only_after_a_success(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(orch, "wait_for_job", lambda **_k: verdict)
     result = CliRunner().invoke(
         orch.main,
-        ["submit-run", "--site", "ac-batch", "--run", "./build.sh tests", "--job-name", "gh-x-1-1-abc"],
+        ["submit-run", "--site", "ac-batch", "--run", "./build.sh tests", "--job-name", "gh-x-1-1-abc", "--cleanup"],
     )
     out = "/scratch/github-ci/hpc-jobs/gh-x-1-1-abc"
     assert submitted["job_name"] == "gh-x-1-1-abc"
     assert submitted["output"] == f"{out}.out"
     assert "./build.sh tests" in submitted["script"]
+    assert f'mkdir -p -- "{RUN_DIR}"' in submitted["script"]
     if verdict == "SUCCESS":
         assert result.exit_code == 0, result.output
-        assert removed == [["rm", "-f", f"{out}.out", f"{out}.sh"]]
+        assert removed == [["rm", "-f", f"{out}.out", f"{out}.sh"], ["tree", "/scratch/github-ci/runs/repo-7-2"]]
     else:
         assert result.exit_code != 0
         assert "did not succeed" in result.output

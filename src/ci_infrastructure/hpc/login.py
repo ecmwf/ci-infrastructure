@@ -23,6 +23,9 @@ _MODULE: Final = re.compile(r"^[A-Za-z0-9_.+/@:=-]+$")
 _JOB_NAME: Final = re.compile(r"^[A-Za-z0-9._-]+$")
 _RESERVED_SBATCH: Final = re.compile(r"^#SBATCH\s+(-o|--output|-e|--error|-J|--job-name)(\s|=|$)")
 
+#: The parent of each run's default directory; swept by the nightly GC (orchestrate.GC_SUBDIRS).
+RUNS_DIR: Final = "$SCRATCH/github-ci/runs"
+
 #: Reads the program from stdin before running it: commands in it that read stdin get EOF, not the program's rest.
 #: stderr joins stdout, as the ssh wrapper holds stderr back until ssh exits.
 LOGIN_ENTRY: Final = 'exec 2>&1; _ci_program=$(cat); exec </dev/null; eval "$_ci_program"'
@@ -34,11 +37,22 @@ def _double_quotable(what: str, value: str) -> str:
     return value
 
 
+def default_run_dir(environ: Mapping[str, str]) -> str:
+    """``<RUNS_DIR>/<repo>-<run id>-<attempt>``: one per run, shared by its jobs, as checkout-to-hpc also names it."""
+    try:
+        repo = environ["GITHUB_REPOSITORY"].rpartition("/")[2]
+        run, attempt = environ["GITHUB_RUN_ID"], environ["GITHUB_RUN_ATTEMPT"]
+    except KeyError as missing:
+        raise CIError(f"no default working directory without {missing}; give one") from None
+    return f"{RUNS_DIR}/{repo}-{run}-{attempt}"
+
+
 def prologue(
     *,
     modules: str = "",
     env: Mapping[str, str] | None = None,
     working_directory: str = "",
+    create: bool = False,
     args: Sequence[str] = (),
 ) -> list[str]:
     """``module load`` comes before ``set -u``: module functions read unset variables.
@@ -51,7 +65,10 @@ def prologue(
     out.append("set -euo pipefail")
     out.extend(f'export {name}="{_double_quotable(f"env {name}", value)}"' for name, value in (env or {}).items())
     if working_directory:
-        out.append(f'cd -- "{_double_quotable("working-directory", working_directory)}"')
+        quoted = f'"{_double_quotable("working-directory", working_directory)}"'
+        if create:
+            out.append(f"mkdir -p -- {quoted}")
+        out.append(f"cd -- {quoted}")
     if args:
         out.append("set --" + "".join(f' "{_double_quotable("args", arg)}"' for arg in args))
     return out
@@ -69,9 +86,10 @@ def login_program(
     modules: str = "",
     env: Mapping[str, str] | None = None,
     working_directory: str = "",
+    create: bool = False,
     args: Sequence[str] = (),
 ) -> str:
-    lines = prologue(modules=modules, env=env, working_directory=working_directory, args=args)
+    lines = prologue(modules=modules, env=env, working_directory=working_directory, create=create, args=args)
     return "\n".join([*lines, body]) + "\n"
 
 
@@ -115,6 +133,7 @@ def job_script(
     modules: str = "",
     env: Mapping[str, str] | None = None,
     working_directory: str = "",
+    create: bool = False,
 ) -> str:
     """The sentinel comes from an EXIT trap, so ``exit``, ``set -e`` and a clean end all report."""
     _shebang, header, rest = jobscript._split_header(body)
@@ -137,7 +156,7 @@ def job_script(
         "  fi",
         "}",
         "trap _ci_on_exit EXIT",
-        *prologue(modules=modules, env=env, working_directory=working_directory, args=args),
+        *prologue(modules=modules, env=env, working_directory=working_directory, create=create, args=args),
         *rest,
     ]
     return "\n".join(out) + "\n"

@@ -43,9 +43,20 @@ inputs:
     required: false
     default: ''
   working-directory:
-    description: 'Cluster directory to run in (may name cluster variables). Empty runs in $HOME.'
+    description: >
+      Cluster directory to run in (may name cluster variables). Empty is the
+      run's directory, $SCRATCH/github-ci/runs/<repo>-<run id>-<attempt>, shared
+      by the run's jobs, where checkout-to-hpc checks out by default; it is
+      created if missing.
     required: false
     default: ''
+  cleanup:
+    description: >
+      'true' removes the run's directory after a success, and fails for any
+      other working-directory. After a failure it is kept for debugging; the
+      nightly cleanup of citester's scratch reclaims it.
+    required: false
+    default: 'false'
   job-name:
     description: 'SLURM job name. Empty generates a unique one from the repository, run, and attempt.'
     required: false
@@ -97,6 +108,7 @@ runs:
         SBATCH: ${{ inputs.sbatch }}
         MODULES: ${{ inputs.modules }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        CLEANUP: ${{ inputs.cleanup }}
         JOB_NAME: ${{ steps.name.outputs.job-name }}
         REMOTE_WORK_DIR: ${{ inputs.remote-work-dir }}
         TIMEOUT: ${{ inputs.timeout }}
@@ -116,6 +128,7 @@ runs:
         )
         if [ -n "$SCRIPT" ]; then args+=(--script "$SCRIPT"); fi
         if [ -n "$TROIKA_CONFIG" ]; then args+=(--troika-config "$TROIKA_CONFIG"); fi
+        if [ "$CLEANUP" = true ]; then args+=(--cleanup); fi
         if [ -n "$DRYRUN" ]; then args+=(--dryrun); fi
         "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc submit-run "${args[@]}"
 

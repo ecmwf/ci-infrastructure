@@ -285,8 +285,9 @@ Checking out a repository on the cluster
 ----------------------------------------
 
 :action:`checkout-to-hpc` is `actions/checkout <https://github.com/actions/checkout>`__ for the cluster:
-it checks out on the runner and copies the tree to ``remote-dir``.
-Its inputs and their defaults are those of ``actions/checkout``,
+it checks out on the runner and copies the tree to ``remote-dir``,
+by default the run's directory described under `Running a command on the cluster`_.
+Its other inputs and their defaults are those of ``actions/checkout``,
 so without any it checks out the commit that triggered the workflow, with ``github.token``.
 The token or ssh key stays on the runner:
 the cluster needs neither credentials nor network access to GitHub.
@@ -294,19 +295,15 @@ the cluster needs neither credentials nor network access to GitHub.
 .. code:: yaml
 
    - uses: ecmwf/ci-infrastructure/actions/checkout-to-hpc@main
-     id: src
      with:
+       repository: ecmwf/foo
+       ssh-key: ${{ secrets.FOO_DEPLOY_KEY }}
        site: hpc-batch
-       remote-dir: $SCRATCH/github-ci/${{ github.event.repository.name }}-${{ github.run_id }}-${{ github.run_attempt }}
-   # ... a job that runs in steps.src.outputs.remote-dir ...
-   - uses: ecmwf/ci-infrastructure/actions/remove-hpc-tree@main
-     with:
-       site: hpc-batch
-       remote-dir: ${{ steps.src.outputs.remote-dir }}
+       remote-dir: $SCRATCH/github-ci/runs/foo-${{ github.run_id }}-${{ github.run_attempt }}
 
-Other private repositories take one of two credentials:
+Other private repositories, as here, take one of two credentials:
 
-- a deploy key, ``ssh-key: ${{ secrets.FOO_DEPLOY_KEY }}``, for one repository, so one step per repository;
+- a deploy key, ``ssh-key``, for one repository, so one step per repository;
 - a token of a GitHub App from :action:`mint-token`, read-only and on the repositories named, for several.
 
 The tree is unpacked on the shared filesystem, where every later job finds it.
@@ -331,29 +328,33 @@ and :action:`submit-to-hpc` as a SLURM job, for builds and tests.
 Both take inline bash in ``run``, or a script on the runner in ``script`` with its ``args``,
 and load ``modules``, export ``env``, and change to ``working-directory`` first.
 Values in ``env``, ``working-directory``, and ``args`` may name cluster variables such as ``$HPCPERM``.
-Without ``working-directory`` the command runs in ``$HOME``, as ssh does;
-after :action:`checkout-to-hpc` it is usually the checkout.
+
+Like ``run:`` on the runner, they run in a directory of the run:
+``$SCRATCH/github-ci/runs/<repo>-<run id>-<attempt>``, created if missing,
+which is also where :action:`checkout-to-hpc` checks out by default.
+All jobs of a run share it, so one job can install what a later job tests.
+``cleanup: true`` removes it after the command succeeds;
+put it on the last step that uses the directory, and not in a matrix,
+whose other legs may still use it.
+After a failure the directory is kept for debugging,
+and the nightly cleanup removes it a day later, for citester; deployer cleans up by hand.
+``cleanup`` removes nothing else: with another ``working-directory`` it fails,
+and :action:`remove-hpc-tree` removes any directory.
 
 .. code:: yaml
 
    - uses: ecmwf/ci-infrastructure/actions/checkout-to-hpc@main
-     id: src
      with:
        site: ac-batch
-       remote-dir: $SCRATCH/github-ci/${{ github.event.repository.name }}-${{ github.run_id }}-${{ github.run_attempt }}
    - uses: ecmwf/ci-infrastructure/actions/submit-to-hpc@main
      with:
        site: ac-batch
-       working-directory: ${{ steps.src.outputs.remote-dir }}
        modules: python3
        sbatch: |
          --time=00:10:00
          --qos=nf
        run: ./build.sh tests
-   - uses: ecmwf/ci-infrastructure/actions/remove-hpc-tree@main
-     with:
-       site: ac-batch
-       remote-dir: ${{ steps.src.outputs.remote-dir }}
+       cleanup: true
 
 :action:`execute-on-hpc-login` sends the program over ssh's standard input,
 so it is neither on a command line nor on the cluster's disk.
