@@ -15,15 +15,9 @@ inputs:
   remote-dir:
     description: >
       Destination directory on the cluster (may name cluster variables like
-      $SCRATCH). Empty is the run's directory, <remote-work-dir>/runs/<repo>-<run
-      id>-<attempt>, where execute-on-hpc-login and submit-to-hpc run by default.
-    required: false
-    default: ''
-  remote-work-dir:
-    description: >
-      Cluster work dir whose runs/ holds the run's directory, swept by the nightly
-      cleanup. Empty reads HPC_CI_REMOTE_WORK_DIR from the environment, which a
-      workflow sets from vars.HPC_CI_REMOTE_WORK_DIR.
+      $SCRATCH). Empty is the job's directory under runs/ of the work dir in
+      HPC_CI_REMOTE_WORK_DIR, where execute-on-hpc-login and submit-to-hpc run by
+      default; only for the workflow's own repository.
     required: false
     default: ''
   unpack:
@@ -118,19 +112,24 @@ runs:
       shell: bash
       env:
         REMOTE_DIR: ${{ inputs.remote-dir }}
-        REMOTE_WORK_DIR: ${{ inputs.remote-work-dir }}
+        REPOSITORY: ${{ inputs.repository }}
+        HPC_JOB_INDEX: ${{ strategy.job-index }}
       run: |
         set -euo pipefail
         dir=$(mktemp -d "$GITHUB_WORKSPACE/.checkout-to-hpc.XXXXXX")
         echo "path=${dir#"$GITHUB_WORKSPACE/"}" >> "$GITHUB_OUTPUT"
         if [ -z "$REMOTE_DIR" ]; then
-          work_dir="${REMOTE_WORK_DIR:-${HPC_CI_REMOTE_WORK_DIR:-}}"
-          if [ -z "$work_dir" ]; then
+          shopt -s nocasematch
+          if [[ "$REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then
+            echo "::error::checkout-to-hpc: give remote-dir for $REPOSITORY; the default is the job's directory, holding its own repository." >&2
+            exit 1
+          fi
+          if [ -z "${HPC_CI_REMOTE_WORK_DIR:-}" ]; then
             echo "::error::checkout-to-hpc: set remote-dir, or set HPC_CI_REMOTE_WORK_DIR in the workflow env from vars.HPC_CI_REMOTE_WORK_DIR." >&2
             exit 1
           fi
           # As execute-on-hpc-login and submit-to-hpc name it; expanded on the cluster.
-          REMOTE_DIR="${work_dir%/}/runs/${GITHUB_REPOSITORY#*/}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          REMOTE_DIR="${HPC_CI_REMOTE_WORK_DIR%/}/runs/${GITHUB_REPOSITORY#*/}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}-${HPC_JOB_INDEX:-0}"
         fi
         echo "remote-dir=${REMOTE_DIR}" >> "$GITHUB_OUTPUT"
 

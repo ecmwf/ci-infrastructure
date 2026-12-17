@@ -286,11 +286,12 @@ Checking out a repository on the cluster
 
 :action:`checkout-to-hpc` is `actions/checkout <https://github.com/actions/checkout>`__ for the cluster:
 it checks out on the runner and copies the tree to ``remote-dir``,
-by default the run's directory, ``<remote-work-dir>/runs/<repo>-<run id>-<attempt>``,
+by default the job's own directory,
+``<work dir>/runs/<repo>-<run id>-<attempt>-<job>-<matrix index>``,
 which the nightly cleanup removes a day later.
-``remote-work-dir`` defaults to the environment's ``HPC_CI_REMOTE_WORK_DIR``,
-since an action cannot read ``vars``;
+The work dir comes from ``HPC_CI_REMOTE_WORK_DIR``, since an action cannot read ``vars``;
 a workflow sets it once with ``HPC_CI_REMOTE_WORK_DIR: ${{ vars.HPC_CI_REMOTE_WORK_DIR }}`` in its ``env``.
+Another repository needs its own ``remote-dir``.
 Its other inputs and their defaults are those of ``actions/checkout``,
 so without any it checks out the commit that triggered the workflow, with ``github.token``.
 The token or ssh key stays on the runner:
