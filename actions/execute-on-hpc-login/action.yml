@@ -6,22 +6,26 @@ name: Execute on an HPC login node
 description: >
   Run inline bash or a runner-local script in a login shell on the cluster, like
   run: on the runner. The program travels over ssh's stdin and is never written
-  to the cluster, so env may carry secrets. For anything heavy use submit-to-hpc.
+  to the cluster, so env may carry secrets. The work dir comes from
+  HPC_CI_REMOTE_WORK_DIR in the environment. For anything heavy use submit-to-hpc.
 
 inputs:
   site:
-    description: 'Troika site name (see troika-config.yml), e.g. ac-batch; its host is a login node'
+    description: 'Troika site name (see troika-config.yml), e.g. ac-batch'
     required: true
   run:
     description: 'Inline bash. Give run or script, not both.'
     required: false
     default: ''
   script:
-    description: 'Path of a bash script on the runner, sent over stdin. Give run or script, not both.'
+    description: 'Path of a bash script on the runner. Give run or script, not both.'
     required: false
     default: ''
   args:
-    description: 'Arguments for the program ($1, $2, ...), split as a shell does; they may name cluster variables'
+    description: >
+      Arguments for the program ($1, $2, ...), split as a shell does. One made
+      only of letters, digits, and _ / . - = : + @ , $ { } may name cluster
+      variables such as $HPCPERM; any other arrives as given.
     required: false
     default: ''
   modules:
@@ -29,39 +33,24 @@ inputs:
     required: false
     default: ''
   env:
-    description: >
-      KEY=VALUE lines exported before the program runs. A value may name cluster
-      variables like $SCRATCH, expanded on the cluster, and may be a secret.
+    description: 'KEY=VALUE lines exported before the program runs, as given; they may hold secrets.'
     required: false
     default: ''
   working-directory:
     description: >
-      Cluster directory to run in (may name cluster variables). Empty is the
-      run's directory, <remote-work-dir>/runs/<repo>-<run id>-<attempt>, shared by
-      the run's jobs, where checkout-to-hpc checks out by default; it is created
-      if missing.
+      Cluster directory to run in; it may name cluster variables such as
+      $SCRATCH. Empty is the job's directory under the work dir's runs/, where
+      checkout-to-hpc checks out by default; it is created if missing.
     required: false
     default: ''
   cleanup:
     description: >
-      'true' removes the run's directory after a success, and fails for any
-      other working-directory. After a failure it is kept for debugging; the
-      nightly cleanup of citester's work dir reclaims it.
+      'true' removes the job's directory after a success, and fails for any
+      other working-directory. After a failure it is kept for the nightly cleanup.
     required: false
     default: 'false'
-  remote-work-dir:
-    description: >
-      Cluster work dir holding runs/ and hpc-jobs/, swept by the nightly cleanup.
-      Empty reads HPC_CI_REMOTE_WORK_DIR from the environment, which a workflow
-      sets from vars.HPC_CI_REMOTE_WORK_DIR.
-    required: false
-    default: ''
   troika-config:
     description: 'Path to a troika config. Empty uses the one packaged with ci-infrastructure.'
-    required: false
-    default: ''
-  dryrun:
-    description: 'Any non-empty value prints the program, env values masked, and runs nothing.'
     required: false
     default: ''
 
@@ -81,9 +70,8 @@ runs:
         MODULES: ${{ inputs.modules }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         CLEANUP: ${{ inputs.cleanup }}
-        REMOTE_WORK_DIR: ${{ inputs.remote-work-dir }}
+        HPC_JOB_INDEX: ${{ strategy.job-index }}
         TROIKA_CONFIG: ${{ inputs.troika-config }}
-        DRYRUN: ${{ inputs.dryrun }}
       run: |
         set -euo pipefail
         # run and env reach Python through HPC_RUN and HPC_ENV, not argv.
@@ -91,7 +79,4 @@ runs:
         if [ -n "$SCRIPT" ]; then args+=(--script "$SCRIPT"); fi
         if [ -n "$TROIKA_CONFIG" ]; then args+=(--troika-config "$TROIKA_CONFIG"); fi
         if [ "$CLEANUP" = true ]; then args+=(--cleanup); fi
-        # Empty: Python reads HPC_CI_REMOTE_WORK_DIR from the environment.
-        if [ -n "$REMOTE_WORK_DIR" ]; then args+=(--remote-work-dir "$REMOTE_WORK_DIR"); fi
-        if [ -n "$DRYRUN" ]; then args+=(--dryrun); fi
         "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc exec-login "${args[@]}"

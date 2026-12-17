@@ -6,9 +6,10 @@ name: Submit to HPC
 description: >
   Run inline bash or a runner-local script as a SLURM job, like run: on the
   runner: the job's output streams to the step log, and the step fails when the
-  job does. Cancelling the workflow cancels the job. The program is written into
-  the job script on the cluster, so it and env must hold no secrets; use
-  execute-on-hpc-login for those.
+  job does. Cancelling the workflow or timing out cancels the job. The program is
+  written into the job script on the cluster, so it and env must hold no secrets;
+  use execute-on-hpc-login for those. The work dir, holding the job's script and
+  output, comes from HPC_CI_REMOTE_WORK_DIR in the environment.
 
 inputs:
   site:
@@ -23,7 +24,10 @@ inputs:
     required: false
     default: ''
   args:
-    description: 'Arguments for the program ($1, $2, ...), split as a shell does; they may name cluster variables'
+    description: >
+      Arguments for the program ($1, $2, ...), split as a shell does. One made
+      only of letters, digits, and _ / . - = : + @ , $ { } may name cluster
+      variables such as $HPCPERM; any other arrives as given.
     required: false
     default: ''
   sbatch:
@@ -37,37 +41,22 @@ inputs:
     required: false
     default: ''
   env:
-    description: >
-      KEY=VALUE lines exported before the program runs. A value may name cluster
-      variables like $SCRATCH, expanded on the cluster. No secrets.
+    description: 'KEY=VALUE lines exported before the program runs, as given. No secrets.'
     required: false
     default: ''
   working-directory:
     description: >
-      Cluster directory to run in (may name cluster variables). Empty is the
-      run's directory, <remote-work-dir>/runs/<repo>-<run id>-<attempt>, shared by
-      the run's jobs, where checkout-to-hpc checks out by default; it is created
-      if missing.
+      Cluster directory to run in; it may name cluster variables such as
+      $SCRATCH. Empty is the job's directory under the work dir's runs/, where
+      checkout-to-hpc checks out by default; it is created if missing.
     required: false
     default: ''
   cleanup:
     description: >
-      'true' removes the run's directory after a success, and fails for any
-      other working-directory. After a failure it is kept for debugging; the
-      nightly cleanup of citester's work dir reclaims it.
+      'true' removes the job's directory after a success, and fails for any
+      other working-directory. After a failure it is kept for the nightly cleanup.
     required: false
     default: 'false'
-  job-name:
-    description: 'SLURM job name. Empty generates a unique one from the repository, run, and attempt.'
-    required: false
-    default: ''
-  remote-work-dir:
-    description: >
-      Cluster work dir holding runs/ and hpc-jobs/, swept by the nightly cleanup.
-      Empty reads HPC_CI_REMOTE_WORK_DIR from the environment, which a workflow
-      sets from vars.HPC_CI_REMOTE_WORK_DIR.
-    required: false
-    default: ''
   timeout:
     description: 'Minutes to wait for the job, queueing included'
     required: false
@@ -76,15 +65,6 @@ inputs:
     description: 'Path to a troika config. Empty uses the one packaged with ci-infrastructure.'
     required: false
     default: ''
-  dryrun:
-    description: 'Any non-empty value renders the job script and submits nothing.'
-    required: false
-    default: ''
-
-outputs:
-  job-name:
-    description: 'The SLURM job name'
-    value: ${{ steps.name.outputs.job-name }}
 
 runs:
   using: composite
@@ -93,12 +73,9 @@ runs:
 
     - id: name
       shell: bash
-      env:
-        JOB_NAME_INPUT: ${{ inputs.job-name }}
       run: |
-        set -euo pipefail
         suffix=$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
-        echo "job-name=${JOB_NAME_INPUT:-gh-${GITHUB_REPOSITORY#*/}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${suffix}}" >> "$GITHUB_OUTPUT"
+        echo "job-name=gh-${GITHUB_REPOSITORY#*/}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${suffix}" >> "$GITHUB_OUTPUT"
 
     - name: Submit and wait
       shell: bash
@@ -108,15 +85,14 @@ runs:
         HPC_ENV: ${{ inputs.env }}
         SCRIPT: ${{ inputs.script }}
         ARGS: ${{ inputs.args }}
-        SBATCH: ${{ inputs.sbatch }}
         MODULES: ${{ inputs.modules }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         CLEANUP: ${{ inputs.cleanup }}
-        JOB_NAME: ${{ steps.name.outputs.job-name }}
-        REMOTE_WORK_DIR: ${{ inputs.remote-work-dir }}
-        TIMEOUT: ${{ inputs.timeout }}
+        HPC_JOB_INDEX: ${{ strategy.job-index }}
         TROIKA_CONFIG: ${{ inputs.troika-config }}
-        DRYRUN: ${{ inputs.dryrun }}
+        SBATCH: ${{ inputs.sbatch }}
+        JOB_NAME: ${{ steps.name.outputs.job-name }}
+        TIMEOUT: ${{ inputs.timeout }}
       run: |
         set -euo pipefail
         args=(
@@ -131,9 +107,6 @@ runs:
         if [ -n "$SCRIPT" ]; then args+=(--script "$SCRIPT"); fi
         if [ -n "$TROIKA_CONFIG" ]; then args+=(--troika-config "$TROIKA_CONFIG"); fi
         if [ "$CLEANUP" = true ]; then args+=(--cleanup); fi
-        # Empty: Python reads HPC_CI_REMOTE_WORK_DIR from the environment.
-        if [ -n "$REMOTE_WORK_DIR" ]; then args+=(--remote-work-dir "$REMOTE_WORK_DIR"); fi
-        if [ -n "$DRYRUN" ]; then args+=(--dryrun); fi
         "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc submit-run "${args[@]}"
 
     # A cancelled step's process gets no signal through the container hook, so its SLURM job would run on.

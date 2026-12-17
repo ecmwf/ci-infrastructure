@@ -261,24 +261,22 @@ Two actions run a command on the cluster as ``run:`` does on the runner:
 and :action:`submit-to-hpc` as a SLURM job, for builds and tests.
 Both take inline bash in ``run``, or a script on the runner in ``script`` with its ``args``,
 and load ``modules``, export ``env``, and change to ``working-directory`` first.
-Values in ``env``, ``working-directory``, and ``args`` may name cluster variables such as ``$HPCPERM``.
+``env`` values arrive as given.
+``working-directory`` may name cluster variables such as ``$HPCPERM``,
+and so may an argument made only of letters, digits, and ``_ / . - = : + @ , $ { }``;
+any other argument arrives as given, so no value can run a command.
 
-Like ``run:`` on the runner, they run in a directory of the run:
-``<remote-work-dir>/runs/<repo>-<run id>-<attempt>``, created if missing,
+Like ``run:`` on the runner, each job runs in a directory of its own:
+``<work dir>/runs/<repo>-<run id>-<attempt>-<job>-<matrix index>``, created if missing,
 which is also where ``checkout-to-hpc`` checks out by default.
-All jobs of a run share it, so one job can install what a later job tests.
-``cleanup: true`` removes it after the command succeeds;
-put it on the last step that uses the directory, and not in a matrix,
-whose other legs may still use it.
+The work dir comes from ``HPC_CI_REMOTE_WORK_DIR``, which a workflow sets once,
+since an action cannot read ``vars``.
+``cleanup: true`` removes the directory after the command succeeds;
+put it on the last step that uses it.
 After a failure the directory is kept for debugging,
-and the nightly cleanup of ``HPC_CI_REMOTE_WORK_DIR`` removes it a day later, for citester;
-deployer cleans up by hand.
+and the nightly cleanup removes it a day later, for citester.
 ``cleanup`` removes nothing else: with another ``working-directory`` it fails,
 and :action:`remove-hpc-tree` removes any directory.
-
-``remote-work-dir`` defaults to the environment's ``HPC_CI_REMOTE_WORK_DIR``,
-since an action cannot read ``vars``;
-a workflow sets it once:
 
 .. code:: yaml
 
@@ -309,21 +307,13 @@ so pass short-lived tokens, such as ``github.token`` or one from :action:`mint-t
 so its ``run`` and ``env`` must hold no secrets.
 
 :action:`submit-to-hpc` streams the job's output to the step log
-and fails the step when the job fails, is cancelled, or the wait times out,
-which also cancels the job.
-The job name is unique per run; cancelling the workflow cancels the job.
-The job script and output are kept in ``remote-work-dir``'s ``hpc-jobs`` after a failure,
-for the nightly cleanup, and removed after a success.
+and fails the step when the job fails or the wait times out;
+a timeout, like cancelling the workflow, cancels the job.
+Its script and output are kept in the work dir's ``hpc-jobs`` after a failure
+and removed after a success.
 
-These replace ``ci-hpc-generic`` from ``ecmwf-actions/reusable-workflows``.
-That action needs the legacy image with poetry and a ``troika_user``,
-renders its template with Jinja, and leaves the clone to the template;
-here the site's user comes from the image,
-the command is plain bash,
-and the checkout is ``checkout-to-hpc``.
-To migrate, move the template into ``run``,
-its ``#SBATCH`` lines into ``sbatch``,
-and drop ``troika_user``.
+To migrate from ``ci-hpc-generic``, move the template into ``run``,
+its ``#SBATCH`` lines into ``sbatch``, and drop ``troika_user``.
 
 Moving directories
 ------------------

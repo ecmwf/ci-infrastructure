@@ -971,20 +971,18 @@ def _program_options(command: Callable[..., Any]) -> Callable[..., Any]:
             click.option("--run", "run", default="", envvar="HPC_RUN", help="Inline bash; or --script"),
             click.option("--script", "script", default="", help="Runner-local bash script; or --run"),
             click.option(
-                "--args", "args", default="", help="Arguments, split like a shell does; $VAR expands on the cluster"
+                "--args", "args", default="", help="Arguments, split like a shell does; safe ones may name variables"
             ),
             click.option("--modules", "modules", default="", help="Modules loaded first"),
-            click.option(
-                "--env", "job_env", default="", envvar="HPC_ENV", help="KEY=VALUE lines; $VAR expands on the cluster"
-            ),
+            click.option("--env", "job_env", default="", envvar="HPC_ENV", help="KEY=VALUE lines, exported as given"),
             click.option(
                 "--working-directory",
                 "working_directory",
                 default="",
-                help="Cluster directory to cd into; empty: the run's directory, created if missing",
+                help="Cluster directory to cd into; empty: the job's directory, created if missing",
             ),
             click.option(
-                "--cleanup", is_flag=True, default=False, help="After a success, remove the run's default directory"
+                "--cleanup", is_flag=True, default=False, help="After a success, remove the job's default directory"
             ),
             click.option(
                 "--remote-work-dir",
@@ -1008,12 +1006,12 @@ def _working_directory(working_directory: str, remote_work_dir: str) -> tuple[st
 
 
 def _cleanup_target(command: str, conn: Any, working_directory: str, remote_work_dir: str) -> str:
-    """The resolved run directory. Refused for any other, as removing a given directory is too easily wrong."""
+    """The resolved job directory. Refused for any other, as removing a given directory is too easily wrong."""
     default = login.default_run_dir(remote_work_dir, os.environ)
     resolved = _resolve_reported(command, conn, working_directory)
     if working_directory != default and resolved != resolve_remote_path(conn, default):
         raise CIError(
-            f"{command}: cleanup removes only the run's default directory ({default}), "
+            f"{command}: cleanup removes only the job's default directory ({default}), "
             f"not {working_directory!r}; use remove-hpc-tree for that."
         )
     _require_nested_remote_path(command, working_directory, resolved)
@@ -1042,7 +1040,7 @@ def exec_login(
     dryrun: bool,
 ) -> None:
     body = _body(run, script)
-    env = parse_job_env(job_env)
+    env = login.parse_env(job_env)
     argv = shlex.split(args)
     directory, create = _working_directory(working_directory, remote_work_dir)
 
@@ -1087,12 +1085,12 @@ def submit_run(
     timeout_minutes: int,
 ) -> None:
     body = _body(run, script)
-    env = parse_job_env(job_env)
+    env = login.parse_env(job_env)
     login.check_job_name(job_name)
     if not remote_work_dir:
         raise CIError(
-            "submit-run: no work dir for the job script and output: set HPC_CI_REMOTE_WORK_DIR: "
-            "${{ vars.HPC_CI_REMOTE_WORK_DIR }} in the workflow's env, or pass remote-work-dir"
+            "submit-run: no work dir for the job script and output: set HPC_CI_REMOTE_WORK_DIR from "
+            "vars.HPC_CI_REMOTE_WORK_DIR in the workflow's env"
         )
     directory, create = _working_directory(working_directory, remote_work_dir)
     site = load_site(site_name, config_path=troika_config)
