@@ -1,0 +1,147 @@
+# SPDX-FileCopyrightText: 2026 European Centre for Medium-Range Weather Forecasts (ECMWF)
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Check out to HPC
+description: >
+  actions/checkout on the runner, then the tree copied to a directory on the
+  cluster. Inputs and defaults are those of actions/checkout; the token or ssh
+  key stays on the runner and never reaches the cluster.
+
+inputs:
+  site:
+    description: 'Troika site name (see troika-config.yml), e.g. hpc-batch or lumi'
+    required: true
+  remote-dir:
+    description: 'Destination directory on the cluster (may name cluster variables like $SCRATCH)'
+    required: true
+  unpack:
+    description: >
+      'false' sends only the tarball (output tarball), for a job to unpack on its
+      node-local disk: worth it for large repos, whose many files take minutes to
+      unpack on a shared filesystem.
+    required: false
+    default: 'true'
+  repository:
+    description: 'Repository name with owner, e.g. ecmwf/eckit.'
+    required: false
+    default: ${{ github.repository }}
+  ref:
+    description: "Branch, tag or SHA. Empty is actions/checkout's default: the event's commit, the merge commit for a pull request."
+    required: false
+    default: ''
+  token:
+    description: 'Token for the fetch, e.g. from actions/mint-token for other private repositories.'
+    required: false
+    default: ${{ github.token }}
+  ssh-key:
+    description: 'SSH key for the fetch instead of the token, e.g. a deploy key.'
+    required: false
+    default: ''
+  ssh-known-hosts:
+    description: "Known hosts in addition to the user and global ones; GitHub's are always added."
+    required: false
+    default: ''
+  ssh-strict:
+    description: 'Strict host key checking for ssh.'
+    required: false
+    default: 'true'
+  ssh-user:
+    description: 'The user to connect to GitHub over ssh as.'
+    required: false
+    default: 'git'
+  fetch-depth:
+    description: 'Commits to fetch; 0 for all history.'
+    required: false
+    default: '1'
+  fetch-tags:
+    description: 'Also fetch tags when fetch-depth is greater than 0.'
+    required: false
+    default: 'false'
+  filter:
+    description: 'A partial clone filter, e.g. blob:none; overrides sparse-checkout.'
+    required: false
+    default: ''
+  sparse-checkout:
+    description: 'Patterns of a sparse checkout, one per line.'
+    required: false
+    default: ''
+  sparse-checkout-cone-mode:
+    description: 'Cone mode for sparse-checkout.'
+    required: false
+    default: 'true'
+  submodules:
+    description: "'true', 'recursive', or 'false'."
+    required: false
+    default: 'false'
+  lfs:
+    description: 'Download Git LFS files.'
+    required: false
+    default: 'false'
+  allow-unsafe-pr-checkout:
+    description: >
+      'true' allows checking out a fork under pull_request_target/workflow_run.
+      Set it only on jobs gated by actions/require-ci-approval.
+    required: false
+    default: 'false'
+
+outputs:
+  remote-dir:
+    description: 'Resolved cluster directory of the checkout (with unpack false, the tarball sits next to it)'
+    value: ${{ steps.push.outputs.remote-dir }}
+  tarball:
+    description: 'Resolved cluster path of the tarball, <remote-dir>.push.tar.zst'
+    value: ${{ steps.push.outputs.tarball }}
+  ref:
+    description: 'The branch, tag or SHA checked out.'
+    value: ${{ steps.checkout.outputs.ref }}
+  commit:
+    description: 'The commit checked out.'
+    value: ${{ steps.checkout.outputs.commit }}
+
+runs:
+  using: composite
+  steps:
+    # actions/checkout only writes under the workspace.
+    - id: local
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir=$(mktemp -d "$GITHUB_WORKSPACE/.checkout-to-hpc.XXXXXX")
+        echo "path=${dir#"$GITHUB_WORKSPACE/"}" >> "$GITHUB_OUTPUT"
+
+    # No persist-credentials: the tree, .git/config included, goes to the cluster.
+    - id: checkout
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      with:
+        path: ${{ steps.local.outputs.path }}
+        persist-credentials: false
+        repository: ${{ inputs.repository }}
+        ref: ${{ inputs.ref }}
+        token: ${{ inputs.token }}
+        ssh-key: ${{ inputs.ssh-key }}
+        ssh-known-hosts: ${{ inputs.ssh-known-hosts }}
+        ssh-strict: ${{ inputs.ssh-strict }}
+        ssh-user: ${{ inputs.ssh-user }}
+        fetch-depth: ${{ inputs.fetch-depth }}
+        fetch-tags: ${{ inputs.fetch-tags }}
+        filter: ${{ inputs.filter }}
+        sparse-checkout: ${{ inputs.sparse-checkout }}
+        sparse-checkout-cone-mode: ${{ inputs.sparse-checkout-cone-mode }}
+        submodules: ${{ inputs.submodules }}
+        lfs: ${{ inputs.lfs }}
+        allow-unsafe-pr-checkout: ${{ inputs.allow-unsafe-pr-checkout }}
+
+    - id: push
+      uses: ecmwf/ci-infrastructure/actions/push-hpc-tree@main
+      with:
+        site: ${{ inputs.site }}
+        local-dir: ${{ github.workspace }}/${{ steps.local.outputs.path }}
+        remote-dir: ${{ inputs.remote-dir }}
+        unpack: ${{ inputs.unpack }}
+
+    - if: always() && steps.local.outputs.path != ''
+      shell: bash
+      env:
+        LOCAL: ${{ github.workspace }}/${{ steps.local.outputs.path }}
+      run: rm -rf "$LOCAL"

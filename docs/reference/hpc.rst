@@ -280,3 +280,102 @@ so quote a ``$SCRATCH/…`` path in a shell.
 
 :action:`remove-hpc-tree` goes last and without ``if:``,
 so that a failed job keeps its trees for debugging until the nightly cleanup.
+
+Checking out a repository on the cluster
+----------------------------------------
+
+:action:`checkout-to-hpc` is `actions/checkout <https://github.com/actions/checkout>`__ for the cluster:
+it checks out on the runner and copies the tree to ``remote-dir``.
+Its inputs and their defaults are those of ``actions/checkout``,
+so without any it checks out the commit that triggered the workflow, with ``github.token``.
+The token or ssh key stays on the runner:
+the cluster needs neither credentials nor network access to GitHub.
+
+.. code:: yaml
+
+   - uses: ecmwf/ci-infrastructure/actions/checkout-to-hpc@main
+     id: src
+     with:
+       site: hpc-batch
+       remote-dir: $SCRATCH/github-ci/${{ github.event.repository.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+   # ... a job that runs in steps.src.outputs.remote-dir ...
+   - uses: ecmwf/ci-infrastructure/actions/remove-hpc-tree@main
+     with:
+       site: hpc-batch
+       remote-dir: ${{ steps.src.outputs.remote-dir }}
+
+Other private repositories take one of two credentials:
+
+- a deploy key, ``ssh-key: ${{ secrets.FOO_DEPLOY_KEY }}``, for one repository, so one step per repository;
+- a token of a GitHub App from :action:`mint-token`, read-only and on the repositories named, for several.
+
+The tree is unpacked on the shared filesystem, where every later job finds it.
+Many small files make that slow: about 24,000 took between 5 and 16 minutes on Atos.
+For a large repository built in a single job, ``unpack: 'false'`` sends only the tarball,
+and the job unpacks it on its node-local disk:
+
+.. code:: bash
+
+   mkdir -p "$TMPDIR/src"
+   zstd -dc "$TARBALL" | tar -xf - -C "$TMPDIR/src"
+
+with ``TARBALL`` set from ``steps.src.outputs.tarball``.
+:action:`remove-hpc-tree` on ``remote-dir`` removes the tarball too.
+
+Running a command on the cluster
+--------------------------------
+
+Two actions run a command on the cluster as ``run:`` does on the runner:
+:action:`execute-on-hpc-login` on a login node, for short work such as installing or a module file,
+and :action:`submit-to-hpc` as a SLURM job, for builds and tests.
+Both take inline bash in ``run``, or a script on the runner in ``script`` with its ``args``,
+and load ``modules``, export ``env``, and change to ``working-directory`` first.
+Values in ``env``, ``working-directory``, and ``args`` may name cluster variables such as ``$HPCPERM``.
+Without ``working-directory`` the command runs in ``$HOME``, as ssh does;
+after :action:`checkout-to-hpc` it is usually the checkout.
+
+.. code:: yaml
+
+   - uses: ecmwf/ci-infrastructure/actions/checkout-to-hpc@main
+     id: src
+     with:
+       site: ac-batch
+       remote-dir: $SCRATCH/github-ci/${{ github.event.repository.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+   - uses: ecmwf/ci-infrastructure/actions/submit-to-hpc@main
+     with:
+       site: ac-batch
+       working-directory: ${{ steps.src.outputs.remote-dir }}
+       modules: python3
+       sbatch: |
+         --time=00:10:00
+         --qos=nf
+       run: ./build.sh tests
+   - uses: ecmwf/ci-infrastructure/actions/remove-hpc-tree@main
+     with:
+       site: ac-batch
+       remote-dir: ${{ steps.src.outputs.remote-dir }}
+
+:action:`execute-on-hpc-login` sends the program over ssh's standard input,
+so it is neither on a command line nor on the cluster's disk.
+That makes it the place for secrets on the cluster: ``env: TOKEN=${{ secrets.TOKEN }}``.
+While the command runs, the value is in its environment,
+and other CI jobs run as the same user,
+so pass short-lived tokens, such as ``github.token`` or one from :action:`mint-token`.
+:action:`submit-to-hpc` writes the program into the job script on the cluster,
+so its ``run`` and ``env`` must hold no secrets.
+
+:action:`submit-to-hpc` streams the job's output to the step log
+and fails the step when the job fails, is cancelled, or the wait times out.
+The job name is unique per run; cancelling the workflow cancels the job.
+The job script and output are kept in ``remote-work-dir``'s ``hpc-jobs`` after a failure,
+for the nightly cleanup, and removed after a success.
+
+These replace ``ci-hpc-generic`` from ``ecmwf-actions/reusable-workflows``.
+That action needs the legacy image with poetry and a ``troika_user``,
+renders its template with Jinja, and leaves the clone to the template;
+here the site's user comes from the image,
+the command is plain bash,
+and the checkout is :action:`checkout-to-hpc`.
+To migrate, move the template into ``run``,
+its ``#SBATCH`` lines into ``sbatch``,
+and drop ``troika_user``.

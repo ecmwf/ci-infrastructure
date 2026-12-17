@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: 2026 European Centre for Medium-Range Weather Forecasts (ECMWF)
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Programs for ``execute-on-hpc-login`` and ``submit-to-hpc``: a prologue (modules, env, cd) and a body.
+
+On a login node the program travels over ssh's stdin, never on a command line or a disk, so
+``env`` may carry secrets. In a job it is written into the job script, so it may not.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from collections.abc import Mapping, Sequence
+from typing import Any, Final
+
+from .._errors import CIError
+from . import jobscript
+
+_MODULE: Final = re.compile(r"^[A-Za-z0-9_.+/@:=-]+$")
+_JOB_NAME: Final = re.compile(r"^[A-Za-z0-9._-]+$")
+_RESERVED_SBATCH: Final = re.compile(r"^#SBATCH\s+(-o|--output|-e|--error|-J|--job-name)(\s|=|$)")
+
+#: Reads the program from stdin before running it: commands in it that read stdin get EOF, not the program's rest.
+#: stderr joins stdout, as the ssh wrapper holds stderr back until ssh exits.
+LOGIN_ENTRY: Final = 'exec 2>&1; _ci_program=$(cat); exec </dev/null; eval "$_ci_program"'
+
+
+def _double_quotable(what: str, value: str) -> str:
+    if any(c in value for c in '"\\`'):
+        raise CIError(f'{what}: may not contain ", \\ or `')
+    return value
+
+
+def prologue(
+    *,
+    modules: str = "",
+    env: Mapping[str, str] | None = None,
+    working_directory: str = "",
+    args: Sequence[str] = (),
+) -> list[str]:
+    """``module load`` comes before ``set -u``: module functions read unset variables.
+    Values in ``env``, ``working_directory`` and ``args`` are double-quoted, so ``$VAR`` expands on the cluster."""
+    names = modules.split()
+    for name in names:
+        if not _MODULE.fullmatch(name):
+            raise CIError(f"modules: {name!r} is not a module name")
+    out = [f"module load {' '.join(names)} || exit 1"] if names else []
+    out.append("set -euo pipefail")
+    out.extend(f'export {name}="{_double_quotable(f"env {name}", value)}"' for name, value in (env or {}).items())
+    if working_directory:
+        out.append(f'cd -- "{_double_quotable("working-directory", working_directory)}"')
+    if args:
+        out.append("set --" + "".join(f' "{_double_quotable("args", arg)}"' for arg in args))
+    return out
+
+
+def body_of(*, run: str, script_text: str) -> str:
+    if bool(run) == bool(script_text):
+        raise CIError("give exactly one of run and script")
+    return run or script_text
+
+
+def login_program(
+    *,
+    body: str,
+    modules: str = "",
+    env: Mapping[str, str] | None = None,
+    working_directory: str = "",
+    args: Sequence[str] = (),
+) -> str:
+    lines = prologue(modules=modules, env=env, working_directory=working_directory, args=args)
+    return "\n".join([*lines, body]) + "\n"
+
+
+def execute(conn: Any, program: str, *, name: str = "execute-on-hpc-login") -> int:
+    """The remote exit status; output streams to this process's stdout. The command line is always the same."""
+    sys.stdout.flush()
+    proc = conn.execute(["bash", "-lc", LOGIN_ENTRY, name], stdin=subprocess.PIPE, stdout=sys.stdout)
+    proc.communicate(program.encode())
+    sys.stdout.flush()
+    return int(proc.returncode)
+
+
+def sbatch_lines(text: str) -> list[str]:
+    """``#SBATCH`` lines; a bare option such as ``--qos=nf`` gets the prefix."""
+    out: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("-"):
+            line = f"#SBATCH {line}"
+        if not line.startswith("#SBATCH"):
+            raise CIError(f"sbatch: {raw!r} is neither an #SBATCH line nor an option")
+        out.append(line)
+    return out
+
+
+def check_job_name(name: str) -> str:
+    if not _JOB_NAME.fullmatch(name):
+        raise CIError(f"job-name {name!r} may hold only letters, digits and . _ -")
+    return name
+
+
+def job_script(
+    *,
+    body: str,
+    args: Sequence[str],
+    sbatch: str,
+    output: str,
+    job_name: str,
+    modules: str = "",
+    env: Mapping[str, str] | None = None,
+    working_directory: str = "",
+) -> str:
+    """The sentinel comes from an EXIT trap, so ``exit``, ``set -e`` and a clean end all report."""
+    _shebang, header, rest = jobscript._split_header(body)
+    directives = [*sbatch_lines(sbatch), *(h.strip() for h in header if h.strip().startswith("#SBATCH"))]
+    for line in directives:
+        if _RESERVED_SBATCH.match(line):
+            raise CIError(f"sbatch: {line!r} is set by the action; use its job-name input")
+    out = [
+        "#!/bin/bash -l",
+        *directives,
+        f"#SBATCH --output={output}",
+        f"#SBATCH --error={output}",
+        f"#SBATCH --job-name={check_job_name(job_name)}",
+        "",
+        "_ci_on_exit() {",
+        "  if [ $? -eq 0 ]; then",
+        f"    {jobscript.sentinel_echo(jobscript.SENTINEL_SUCCESS)}",
+        "  else",
+        f"    {jobscript.sentinel_echo(jobscript.SENTINEL_FAILURE)}",
+        "  fi",
+        "}",
+        "trap _ci_on_exit EXIT",
+        *prologue(modules=modules, env=env, working_directory=working_directory, args=args),
+        *rest,
+    ]
+    return "\n".join(out) + "\n"
