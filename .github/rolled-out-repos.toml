@@ -29,6 +29,7 @@ title = "Regenerate downstream-CI workflows"
 [repos.mars-hpss]
 [repos.mars-adsm]
 [repos.mars-server-bundle]
+[repos.mars-client]
 [repos.mars-client-cpp]
 [repos.kronos]
 [repos.ecflow-light]
