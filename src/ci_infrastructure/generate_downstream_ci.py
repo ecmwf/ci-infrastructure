@@ -235,7 +235,7 @@ class MatrixKind:
     legs: Sequence[dict[str, Any]]  # after reuse-matrix resolution
     execution: Execution
     publishes: bool
-    container_credentials: bool | str
+    container_credentials: str | None
     artifact_prefix: str | None = None
     # The prefixes this kind publishes; empty when it publishes nothing.
     packages: tuple[str, ...] = ()
@@ -992,9 +992,8 @@ def _job_script_step(m: Manifest, mk: MatrixKind) -> Step:
     }
 
 
-def container_credentials(value: bool | str) -> dict[str, str]:
-    """The registry credentials of `container-credentials`: `true` or a secret-pair prefix."""
-    prefix = "ECCR_PULL_ROBOT" if value is True else value
+def container_credentials(prefix: str) -> dict[str, str]:
+    """The registry credentials of `container-credentials`, a secret-pair prefix."""
     return {"username": f"${{{{ secrets.{prefix}_NAME }}}}", "password": f"${{{{ secrets.{prefix}_TOKEN }}}}"}
 
 

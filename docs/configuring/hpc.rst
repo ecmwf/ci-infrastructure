@@ -53,8 +53,7 @@ The manifest
    options = "eckit-geo"
 
 ``container-credentials`` names the pair of secrets the image is pulled with,
-here ``ECCR_PULL_ATOS_CITESTER_NAME`` and ``ECCR_PULL_ATOS_CITESTER_TOKEN``;
-``true`` stands for ``ECCR_PULL_ROBOT_NAME`` and ``ECCR_PULL_ROBOT_TOKEN``.
+here ``ECCR_PULL_ATOS_CITESTER_NAME`` and ``ECCR_PULL_ATOS_CITESTER_TOKEN``.
 ``job-script`` points to the build script, and every field of a leg is passed to it.
 It is a leg field, so a leg may bring its own build script.
 A build on the HPC usually needs control over the exact modules, the job's resources and the like,
