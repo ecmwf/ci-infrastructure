@@ -113,11 +113,11 @@ def test_setting_a_level_label_makes_every_lane_pending(tmp_path: Path, level: s
 
 
 @pytest.mark.parametrize(
-    ("action", "label"), [("synchronize", None), ("labeled", "documentation"), ("labeled", OPT_OUT)]
+    ("action", "label"), [("synchronize", None), ("labeled", "documentation"), ("unlabeled", OPT_OUT)]
 )
 def test_a_run_decision_leaves_the_lanes_result(tmp_path: Path, action: str, label: str | None) -> None:
     """A new commit has no statuses yet; on the same commit, the lanes' result stands."""
-    r = _run(tmp_path, _payload(action, labels=[f"{LABEL}:1", OPT_OUT], label=label))
+    r = _run(tmp_path, _payload(action, labels=[f"{LABEL}:1"], label=label))
     assert r.code == 0
     assert r.decision == "run"
     assert r.gh_calls == []
@@ -132,7 +132,9 @@ def test_the_opt_out_label_passes_every_lane(tmp_path: Path, action: str) -> Non
     assert r.posted("state") == ["success", "success"]
 
 
-@pytest.mark.parametrize("labels", [[f"{LABEL}:1", f"{LABEL}:all"], [LABEL], [f"{LABEL}:0"], [f"{LABEL}:x"]])
+@pytest.mark.parametrize(
+    "labels", [[f"{LABEL}:1", f"{LABEL}:all"], [LABEL], [f"{LABEL}:0"], [f"{LABEL}:x"], [f"{LABEL}:1", OPT_OUT]]
+)
 def test_an_invalid_level_fails_every_lane(tmp_path: Path, labels: list[str]) -> None:
     """Fails rather than staying silent: an earlier success on this commit must not stand."""
     r = _run(tmp_path, _payload("labeled", labels=labels, label=labels[-1]))

@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: 2026 European Centre for Medium-Range Weather Forecasts (ECMWF)
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Execute on an HPC login node
+description: >
+  Run inline bash or a runner-local script in a login shell on the cluster, like
+  run: on the runner. The program travels over ssh's stdin and is never written
+  to the cluster, so env may carry secrets. The work dir comes from
+  HPC_CI_REMOTE_WORK_DIR in the environment. For anything heavy use submit-to-hpc.
+
+inputs:
+  site:
+    description: 'Troika site name (see troika-config.yml), e.g. ac-batch'
+    required: true
+  run:
+    description: 'Inline bash. Give run or script, not both.'
+    required: false
+    default: ''
+  script:
+    description: 'Path of a bash script on the runner. Give run or script, not both.'
+    required: false
+    default: ''
+  args:
+    description: >
+      Arguments for the program ($1, $2, ...), split as a shell does. One made
+      only of letters, digits, and _ / . - = : + @ , $ { } may name cluster
+      variables such as $HPCPERM; any other arrives as given.
+    required: false
+    default: ''
+  modules:
+    description: 'Space-separated modules, loaded before anything else'
+    required: false
+    default: ''
+  env:
+    description: 'KEY=VALUE lines exported before the program runs, as given; they may hold secrets.'
+    required: false
+    default: ''
+  working-directory:
+    description: >
+      Cluster directory to run in; it may name cluster variables such as
+      $SCRATCH. Empty is the job's directory under the work dir's runs/, where
+      checkout-to-hpc checks out by default; it is created if missing.
+    required: false
+    default: ''
+  cleanup:
+    description: >
+      'true' removes the job's directory after a success, and fails for any
+      other working-directory. After a failure it is kept for the nightly cleanup.
+    required: false
+    default: 'false'
+  troika-config:
+    description: 'Path to a troika config. Empty uses the one packaged with ci-infrastructure.'
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    # inline: _ensure-python-ci-infrastructure
+    - id: _ensure-python-ci-infrastructure--locate
+      shell: bash
+      env:
+        FORCE_REINSTALL_INPUT: ''
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/locate.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/locate.sh"
+    - id: _ensure-python-ci-infrastructure--restore
+      if: steps._ensure-python-ci-infrastructure--locate.outputs.cache-key != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    - id: _ensure-python-ci-infrastructure--install
+      shell: bash
+      env:
+        BAKED: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.baked }}
+        FORCE: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.force }}
+        REPO_ROOT: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.repo-root }}
+        PYTHON: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.python }}
+        VENV: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/install.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/install.sh"
+    - id: _ensure-python-ci-infrastructure--3
+      if: steps._ensure-python-ci-infrastructure--locate.outputs.cache-key != '' && steps._ensure-python-ci-infrastructure--restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    # end inline: _ensure-python-ci-infrastructure
+
+    - name: Execute on the login node
+      shell: bash
+      env:
+        SITE: ${{ inputs.site }}
+        HPC_RUN: ${{ inputs.run }}
+        HPC_ENV: ${{ inputs.env }}
+        SCRIPT: ${{ inputs.script }}
+        ARGS: ${{ inputs.args }}
+        MODULES: ${{ inputs.modules }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        CLEANUP: ${{ inputs.cleanup }}
+        HPC_JOB_INDEX: ${{ strategy.job-index }}
+        TROIKA_CONFIG: ${{ inputs.troika-config }}
+      run: |
+        set -euo pipefail
+        # run and env reach Python through HPC_RUN and HPC_ENV, not argv.
+        args=(--site "$SITE" --args "$ARGS" --modules "$MODULES" --working-directory "$WORKING_DIRECTORY")
+        if [ -n "$SCRIPT" ]; then args+=(--script "$SCRIPT"); fi
+        if [ -n "$TROIKA_CONFIG" ]; then args+=(--troika-config "$TROIKA_CONFIG"); fi
+        if [ "$CLEANUP" = true ]; then args+=(--cleanup); fi
+        "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc exec-login "${args[@]}"

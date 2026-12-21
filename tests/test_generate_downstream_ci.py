@@ -795,6 +795,13 @@ def test_build_leg_token_is_scoped_and_not_left_for_the_job_script(tmp_path: Pat
         assert "CI_REPORTER_APP" not in str(steps), jid
 
 
+def test_resolve_token_reads_pull_requests(tmp_path: Path) -> None:
+    _make_chain_abc(tmp_path)
+    doc = yaml.safe_load(_consumer(tmp_path, "c"))
+    [mint] = [s for s in doc["jobs"]["resolve"]["steps"] if s.get("id") == "mint"]
+    assert mint["with"]["permissions"] == "contents:read actions:read pull-requests:read"
+
+
 def test_workflow_uses_pick_ref(tmp_path: Path) -> None:
     _make_chain_abc(tmp_path)
     yaml = _consumer(tmp_path, "c")
@@ -1994,7 +2001,7 @@ def test_ci_approval_gate_fronts_every_job(tmp_path: Path) -> None:
 
     assert doc["jobs"]["ci-approval"] == {
         "runs-on": "ubuntu-slim",
-        "permissions": {"pull-requests": "write"},
+        "permissions": {"contents": "read"},
         "steps": [{"uses": "ecmwf/ci-infrastructure/actions/require-ci-approval@main"}],
     }
     for jid, job in doc["jobs"].items():
@@ -2494,6 +2501,7 @@ def test_hpc_legs_come_with_the_hpc_label_workflow(tmp_path: Path, monkeypatch: 
     assert step["with"] == {
         "client-id": "${{ vars.CI_DISPATCHER_APP_CLIENT_ID }}",
         "app-private-key": "${{ secrets.CI_DISPATCHER_APP_PRIVATE_KEY }}",
+        "enabled": "${{ vars.HPC_CI_ENABLED }}",
     }
     assert check_ci_approval.check(path) == []
 

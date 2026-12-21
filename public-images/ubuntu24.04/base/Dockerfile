@@ -21,6 +21,7 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1
 RUN apt-get update && apt-get install -y \
     sudo \
     git \
+    openssh-client \
     bison \
     flex \
     curl \
@@ -69,6 +70,9 @@ RUN mkdir -p /etc/apt/keyrings \
 
 COPY public-images/distrust-emudhra.sh /tmp/
 RUN sh /tmp/distrust-emudhra.sh && rm /tmp/distrust-emudhra.sh
+
+COPY public-images/ssh/ /tmp/ssh/
+RUN sh /tmp/ssh/setup-ssh.sh && rm -r /tmp/ssh
 
 # uv, pinned to the same version in every base. ci-infrastructure gets its own
 # uv-managed CPython and venv under /opt/ci-infrastructure, kept apart from every

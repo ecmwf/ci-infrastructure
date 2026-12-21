@@ -236,7 +236,7 @@ class MatrixKind:
     legs: Sequence[dict[str, Any]]  # after reuse-matrix resolution
     execution: Execution
     publishes: bool
-    container_credentials: bool | str
+    container_credentials: str | None
     artifact_prefix: str | None = None
     # The prefixes this kind publishes; empty when it publishes nothing.
     packages: tuple[str, ...] = ()
@@ -876,6 +876,13 @@ def _reader_mint_step(repos: Sequence[str] | str) -> Step:
     }
 
 
+def _resolver_mint_step(repos: Sequence[str] | str) -> Step:
+    """Also pull-requests:read, to tell whether a sync/ or feature/ branch has an open pull request."""
+    step = _reader_mint_step(repos)
+    step["with"]["permissions"] += " pull-requests:read"
+    return step
+
+
 def _git_read_mint_step(m: Manifest) -> Step:
     """A second reader token, on `git-read` alone, for the job script."""
     step = _reader_mint_step(m.git_read)
@@ -934,7 +941,7 @@ def _resolve_job(m: Manifest, runnable: Sequence[str], cross: Sequence[JobRef], 
             "dispatch-plans": "${{ steps.r.outputs.dispatch-plans }}",
         },
         "steps": [
-            _reader_mint_step(repos),
+            _resolver_mint_step(repos),
             {
                 "id": "pick",
                 "uses": "ecmwf/ci-infrastructure/actions/pick-ref@main",
@@ -986,9 +993,8 @@ def _job_script_step(m: Manifest, mk: MatrixKind) -> Step:
     }
 
 
-def container_credentials(value: bool | str) -> dict[str, str]:
-    """The registry credentials of `container-credentials`: `true` or a secret-pair prefix."""
-    prefix = "ECCR_PULL_ROBOT" if value is True else value
+def container_credentials(prefix: str) -> dict[str, str]:
+    """The registry credentials of `container-credentials`, a secret-pair prefix."""
     return {"username": f"${{{{ secrets.{prefix}_NAME }}}}", "password": f"${{{{ secrets.{prefix}_TOKEN }}}}"}
 
 
@@ -1290,10 +1296,10 @@ def resolve_consumer_refs(m: Manifest, by_repo: Mapping[str, Manifest]) -> dict[
 
 # GHA limits per top-level run, checked at generation time, per lane:
 #   1. 256 jobs; called workflows expand inside the orchestrator's run (220 keeps a margin).
-#   2. 4 nesting levels; the flat closure fixes our depth at 2.
-#   3. 20 distinct reusable workflows, i.e. consumer packages.
+#   2. 10 nesting levels; the flat closure fixes our depth at 2.
+#   3. 50 distinct reusable workflows, i.e. consumer packages.
 ORCHESTRATOR_MAX_TOTAL_JOBS: Final = 220
-ORCHESTRATOR_MAX_REUSABLE_WORKFLOWS: Final = 20
+ORCHESTRATOR_MAX_REUSABLE_WORKFLOWS: Final = 50
 
 
 def render_orchestrator_workflow(
@@ -1571,6 +1577,8 @@ def _consumer_levels(consumer_deps: Mapping[str, set[str]]) -> dict[str, int]:
 _GATE_JOB_ID: Final = "label-gate"
 HPC_LABEL: Final = "run-hpc-ci"
 HPC_OPT_OUT_LABEL: Final = "hpc-ci-not-needed"
+# 'false' switches every repo's HPC legs off and their required status green, e.g. while the HPC is unreachable.
+HPC_ENABLED: Final = "${{ vars.HPC_CI_ENABLED }}"
 # Index syntax, not `needs.label-gate`: a hyphen in a context path parses as minus.
 _GATE_PASSED: Final = f"needs['{_GATE_JOB_ID}'].outputs.run == 'true'"
 _GATE_DEPTH: Final = f"needs['{_GATE_JOB_ID}'].outputs.depth"
@@ -1616,7 +1624,7 @@ def _require_approval(jobs: dict[str, Any]) -> dict[str, Any]:
     ordered: dict[str, Any] = {
         _APPROVAL_JOB_ID: {
             "runs-on": SLIM_RUNNER,
-            "permissions": {"pull-requests": "write"},
+            "permissions": {"contents": "read"},
             "steps": [{"uses": "ecmwf/ci-infrastructure/actions/require-ci-approval@main"}],
         }
     }
@@ -1788,7 +1796,7 @@ def _orchestrator_resolve_job(
     Dispatched consumers get the pins only.
     """
     steps: list[Step] = [
-        _reader_mint_step(repos),
+        _resolver_mint_step(repos),
         {
             "name": "Pin the commits the upstream's CI resolved",
             "env": {
@@ -2332,7 +2340,7 @@ def render_fork_workflow(m: Manifest) -> str | None:
         # pull_request_target: the workflow files are the base branch's, never the fork's.
         "on": {"pull_request_target": {"types": ["opened", "synchronize", "reopened"]}},
         # statuses: ci.yml's ci-result job posts the required `ci-result` onto the fork's commit.
-        "permissions": {"contents": "read", "pull-requests": "write", "statuses": "write"},
+        "permissions": {"contents": "read", "pull-requests": "read", "statuses": "write"},
         "jobs": {
             "ci": {
                 # Fails at ci.yml's gate until a maintainer re-runs it, approving its commit.
@@ -2390,6 +2398,7 @@ def render_hpc_label_workflow(m: Manifest) -> str | None:
     with_: dict[str, str] = {
         "client-id": "${{ vars.CI_DISPATCHER_APP_CLIENT_ID }}",
         "app-private-key": "${{ secrets.CI_DISPATCHER_APP_PRIVATE_KEY }}",
+        "enabled": HPC_ENABLED,
     }
     if m.fork_pull_requests:
         with_["fork-ci-workflow"] = FORK_CI_WORKFLOW

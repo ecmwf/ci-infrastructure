@@ -16,6 +16,7 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1
 RUN pacman -Syu --noconfirm --disable-sandbox \
     sudo \
     git \
+    openssh \
     bison \
     flex \
     curl \
@@ -45,6 +46,9 @@ RUN pacman -Syu --noconfirm --disable-sandbox \
 
 COPY public-images/distrust-emudhra.sh /tmp/
 RUN sh /tmp/distrust-emudhra.sh && rm /tmp/distrust-emudhra.sh
+
+COPY public-images/ssh/ /tmp/ssh/
+RUN sh /tmp/ssh/setup-ssh.sh && rm -r /tmp/ssh
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /uvx /usr/local/bin/
 ENV UV_PYTHON_INSTALL_DIR=/opt/uv/python \

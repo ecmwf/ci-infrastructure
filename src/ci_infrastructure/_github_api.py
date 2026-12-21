@@ -104,7 +104,7 @@ def fetch_manifests_layer(
     token: str | None,
     manifest_path: str,
 ) -> dict[tuple[str, str], tuple[str | None, bool]]:
-    """One GraphQL call: (repo, ref) -> (manifest text or None, whether sync_branch exists)."""
+    """One GraphQL call: (repo, ref) -> (manifest text or None, whether sync_branch has an open pull request)."""
     if not repos_refs:
         return {}
 
@@ -126,7 +126,9 @@ def fetch_manifests_layer(
             a_sync = f"s_{_alias(repo)}"
             selections.append(
                 f'  {a_sync}: repository(owner: "{owner}", name: "{name}") {{\n'
-                f'    ref(qualifiedName: "refs/heads/{sync_branch}") {{ name }}\n'
+                f'    ref(qualifiedName: "refs/heads/{sync_branch}") {{\n'
+                f"      associatedPullRequests(states: OPEN) {{ totalCount }}\n"
+                f"    }}\n"
                 f"  }}"
             )
 
@@ -134,6 +136,11 @@ def fetch_manifests_layer(
     data = gh_api_graphql(query, token)
     out: dict[tuple[str, str], tuple[str | None, bool]] = {}
     if not isinstance(data, dict) or "data" not in data or not isinstance(data["data"], dict):
+        if sync_branch:
+            raise RuntimeError(
+                f"cannot tell which repos have an open pull request from '{sync_branch}': the GraphQL call failed. "
+                "The token needs pull-requests:read on every repo in the dependency graph."
+            )
         for repo, ref in repos_refs:
             out[(repo, ref)] = (None, False)
         return out
@@ -149,8 +156,15 @@ def fetch_manifests_layer(
         sync_exists = False
         if sync_branch:
             sync_node = payload.get(f"s_{_alias(repo)}")
-            if isinstance(sync_node, dict) and isinstance(sync_node.get("ref"), dict):
-                sync_exists = True
+            sync_ref = sync_node.get("ref") if isinstance(sync_node, dict) else None
+            if isinstance(sync_ref, dict):
+                prs = sync_ref.get("associatedPullRequests")
+                if not isinstance(prs, dict):
+                    raise RuntimeError(
+                        f"cannot read the pull requests of {repo}@{sync_branch}; "
+                        "the token needs pull-requests:read there."
+                    )
+                sync_exists = bool(prs.get("totalCount"))
         out[(repo, ref)] = (text, sync_exists)
     return out
 

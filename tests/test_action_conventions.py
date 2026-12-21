@@ -49,7 +49,8 @@ def _executable_text(doc: dict[str, Any]) -> str:
 
 def _is_bootstrap(step: dict[str, Any]) -> bool:
     """A step of the bootstrap, inlined (ci_infrastructure.inline_actions) or, in a workflow, used."""
-    return str(step.get("id", "")).startswith(f"{BOOTSTRAP}--") or BOOTSTRAP in str(step.get("uses", ""))
+    # Inlined through another action, its ids carry that action's prefix: push--_ensure-python...--locate.
+    return f"--{BOOTSTRAP}--" in f"--{step.get('id', '')}" or BOOTSTRAP in str(step.get("uses", ""))
 
 
 def _nests_bootstrap(doc: dict[str, Any]) -> bool:
@@ -95,7 +96,8 @@ def test_the_bootstrap_is_nested_first_and_only_behind_an_opt_in() -> None:
     for path in _action_files():
         doc = yaml.safe_load(path.read_text())
         steps = _steps(doc)
-        idx = [i for i, s in enumerate(steps) if _is_bootstrap(s)]
+        # Its own; one nested in an inlined action is checked in that action.
+        idx = [i for i, s in enumerate(steps) if str(s.get("id", "")).startswith(f"{BOOTSTRAP}--")]
         if not idx:
             continue
         assert idx == list(range(len(idx))), f"{path.parent.name}: bootstrap must come first, found at {idx}"

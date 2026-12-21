@@ -151,6 +151,13 @@ def test_a_default_level_runs_an_undecided_pull_request(
     assert (code, out["run"], out["depth"]) == (0, run, depth)
 
 
+def test_a_level_label_beside_the_opt_out_fails(tmp_path: Path) -> None:
+    pulls = [_pull("abc123", [f"{LABEL}:1", "downstream-ci-not-needed"])]
+    code, _, err = _run_gate(tmp_path, pulls, OPT_OUT_INPUT="downstream-ci-not-needed")
+    assert code == 1
+    assert "contradict each other" in err
+
+
 def test_a_default_level_must_be_a_level(tmp_path: Path) -> None:
     code, _, err = _run_gate(tmp_path, [], DEFAULT_LEVEL_INPUT="0")
     assert code == 1

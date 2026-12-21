@@ -10,7 +10,8 @@ import json
 import os
 import subprocess
 from collections.abc import Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Final
 
 import pytest
@@ -21,7 +22,6 @@ from ci_infrastructure._errors import CIError
 from ci_infrastructure.hpc import jobscript
 from ci_infrastructure.hpc import orchestrate as orch
 from ci_infrastructure.hpc.orchestrate import (
-    GC_SUBDIRS,
     RemotePaths,
     Verdict,
     _echo_remote_output,
@@ -34,8 +34,6 @@ from ci_infrastructure.hpc.orchestrate import (
     last_stage,
     plan_remote_prefixes,
     query_job_status,
-    report_quota,
-    run_gc,
     submit_or_reattach,
     wait_for_job,
 )
@@ -395,59 +393,11 @@ def test_jobscript_exports_the_install_archive_path() -> None:
     assert jobscript.install_archive_path("/scratch/install/art") == "/scratch/install/art.install.tar.zst"
 
 
-def test_gc_sweeps_every_tree_a_build_creates() -> None:
-    build_dirs = {str(PurePosixPath(p).parent) for p in RemotePaths.derive("/scratch/ci", "art")}
-    swept = {f"/scratch/ci/{sub}" for sub in GC_SUBDIRS}
-    assert build_dirs <= swept, f"unswept build trees: {sorted(build_dirs - swept)}"
-    # transfer-e2e holds smoke-test-hpc.yml's per-run trees, left behind on failure on purpose.
-    assert swept - build_dirs == {"/scratch/ci/transfer-e2e"}
-
-
 class _LocalConn:
     """Runs the remote command here, as troika's ssh connection would there."""
 
     def execute(self, argv: Sequence[str], dryrun: bool = False, **kwargs: Any) -> subprocess.Popen[bytes]:
         return subprocess.Popen(argv, **kwargs)
-
-
-def _aged_tree(root: Path, old: float = 10 * 86400) -> None:
-    for sub in ("staging", "install"):
-        for name in ("old-a", "old-b", "fresh"):
-            entry = root / sub / name
-            entry.mkdir(parents=True)
-            (entry / "f").write_text("x")
-            if name.startswith("old"):
-                past = entry.stat().st_mtime - old
-                os.utime(entry, (past, past))
-
-
-@pytest.mark.parametrize("dryrun", [True, False])
-def test_gc_counts_what_it_removes(tmp_path: Path, capsys: pytest.CaptureFixture[str], dryrun: bool) -> None:
-    _aged_tree(tmp_path)
-    run_gc(_LocalConn(), remote_work_dir=str(tmp_path), older_than_days=7, dryrun=dryrun)
-    out = capsys.readouterr().out
-    verb = "would remove" if dryrun else "removed"
-    assert f"gc: {tmp_path}/staging: {verb} 2 entries" in out
-    assert f"gc: {tmp_path}/hpc-jobs: {verb} 0 entries" in out
-    left = sorted(p.name for p in (tmp_path / "staging").iterdir())
-    assert left == (["fresh", "old-a", "old-b"] if dryrun else ["fresh"])
-
-
-def test_gc_one_day_removes_what_is_older_than_24_hours(tmp_path: Path) -> None:
-    _aged_tree(tmp_path, old=1.5 * 86400)
-    run_gc(_LocalConn(), remote_work_dir=str(tmp_path), older_than_days=1)
-    assert sorted(p.name for p in (tmp_path / "staging").iterdir()) == ["fresh"]
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads unreadable directories")
-def test_gc_fails_when_find_fails(tmp_path: Path) -> None:
-    _aged_tree(tmp_path)
-    (tmp_path / "staging").chmod(0)
-    try:
-        with pytest.raises(CIError, match="GC of .*/staging failed"):
-            run_gc(_LocalConn(), remote_work_dir=str(tmp_path), older_than_days=7)
-    finally:
-        (tmp_path / "staging").chmod(0o755)
 
 
 def test_drop_staging_removes_the_tree_and_releases_the_lock(tmp_path: Path) -> None:
@@ -468,11 +418,6 @@ def test_drop_staging_only_warns_on_failure(tmp_path: Path, capsys: pytest.Captu
     drop_staging(_Fails(), paths, run_id="1-1")
     assert "::warning::submit-wait: could not remove" in capsys.readouterr().out
     assert Path(paths.staging).is_dir()
-
-
-def test_report_quota_never_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    report_quota(_LocalConn(), str(tmp_path))
-    assert capsys.readouterr().out.strip()
 
 
 def test_echo_remote_output_swallows_read_errors(capsys: pytest.CaptureFixture[str]) -> None:
@@ -513,7 +458,8 @@ def test_submit_wait_rejects_an_unsafe_run_id(tmp_path: Path, bad: str) -> None:
 
 def test_every_cli_command_dispatches_through_the_group() -> None:
     """The composite actions call these names verbatim."""
-    expected = {"submit-wait", "cancel", "gc", "fetch-tree", "push-tree", "remove-tree", "render"}
+    expected = {"submit-wait", "cancel", "fetch-tree", "push-tree", "remove-tree", "render"}
+    expected |= {"exec-login", "submit-run", "cancel-run"}
     assert set(orch.main.commands) == expected
     runner = CliRunner()
     for name in sorted(expected):
@@ -686,3 +632,37 @@ def test_cancel_stops_the_submitter_then_cancels_the_job_by_name(monkeypatch: py
     )
     assert result.exit_code == 0, result.output
     assert calls == [("stop", "art"), ("cancel", 42, "/scratch/ci/hpc-jobs/art.out")]
+
+
+def test_parse_job_env_keeps_values_verbatim() -> None:
+    assert orch.parse_job_env("A=1\n\n  PREFIX=$HPCPERM/x=y  \n") == {"A": "1", "PREFIX": "$HPCPERM/x=y"}
+    assert orch.parse_job_env("") == {}
+
+
+@pytest.mark.parametrize("bad", ["NOEQUALS", "1A=x", "A B=x", "CI_INSTALL_PREFIX=/x", 'A="x"', "A=`id`", "A=x\\y"])
+def test_parse_job_env_rejects(bad: str) -> None:
+    with pytest.raises(CIError):
+        orch.parse_job_env(bad)
+
+
+def test_submit_wait_exports_env_in_the_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "build.sh").write_text("#!/bin/bash\necho hi\n")
+    monkeypatch.setattr(orch, "load_site", lambda *_a, **_kw: SimpleNamespace(_connection=None))
+    monkeypatch.setattr(orch, "_resolve_reported", lambda _what, _conn, path: path)
+    rendered: list[str] = []
+
+    def stop(script_path: Path, text: str) -> None:
+        rendered.append(text)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(orch, "write_job_script", stop)
+    result = CliRunner().invoke(
+        orch.submit_wait,
+        [
+            *("--site", "hpc-batch", "--job-script", str(tmp_path / "build.sh"), "--artifact-name", "art"),
+            *("--remote-work-dir", "/scratch/ci", "--local-install-path", str(tmp_path / "install")),
+            *("--tar-dir", str(tmp_path / "tars"), "--dryrun", "--env", "PREFIX=$HPCPERM/apps"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert 'export PREFIX="$HPCPERM/apps"' in rendered[0]

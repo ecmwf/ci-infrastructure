@@ -320,6 +320,24 @@ def test_push_then_fetch_roundtrip_preserves_tree(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(sys.version_info < (3, 11, 4), reason="tarfile extraction filters (PEP 706)")
+def test_push_without_unpack_sends_only_the_tarball(tmp_path: Path) -> None:
+    src = _make_tree(tmp_path / "checkout", "hello.txt", "content-xyz")
+    remote = tmp_path / "remote" / "checkout" / "art"
+    tarball = transfer.push_tree(
+        CopyingConnection(), local_dir=str(src), remote_dir=str(remote), tar_dir=str(tmp_path / "stage"), unpack=False
+    )
+    assert tarball == f"{remote}.push.tar.zst"
+    assert not remote.exists()
+    unpacked = tmp_path / "unpacked"
+    unpacked.mkdir()
+    transfer._unzstd_into(Path(tarball), unpacked)
+    assert (unpacked / "hello.txt").read_text() == "content-xyz"
+
+    transfer.remove_tree(CopyingConnection(), remote_dir=str(remote))
+    assert not Path(tarball).exists()
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11, 4), reason="tarfile extraction filters (PEP 706)")
 def test_ship_then_fetch_roundtrip_preserves_tree(tmp_path: Path) -> None:
     src = _make_tree(tmp_path / "checkout", "hello.txt", "content-xyz")
     conn = CopyingConnection()

@@ -254,3 +254,33 @@ def test_generator_and_resolver_expand_reuse_matrix_identically(tmp_path: Path) 
         assert [dict(leg) for leg in generated.matrices[kind].legs] == resolved.matrix[kind]
     assert resolved.matrix["test"] == resolved.matrix["build"] != []
     assert resolved.matrix["build"][0]["build-type"] == "Release"
+
+
+def _layer(
+    monkeypatch: pytest.MonkeyPatch, reply: dict[str, Any] | None
+) -> dict[tuple[str, str], tuple[str | None, bool]]:
+    monkeypatch.setattr(_github_api, "gh_api_graphql", lambda query, token: reply)
+    return _github_api.fetch_manifests_layer([("o/up", "main")], "sync/x", None, ".ci/manifest.toml")
+
+
+@pytest.mark.parametrize(
+    ("sync_ref", "expected"),
+    [
+        ({"associatedPullRequests": {"totalCount": 1}}, True),
+        ({"associatedPullRequests": {"totalCount": 0}}, False),
+        (None, False),
+    ],
+)
+def test_a_companion_branch_counts_only_with_an_open_pr(
+    monkeypatch: pytest.MonkeyPatch, sync_ref: dict[str, Any] | None, expected: bool
+) -> None:
+    reply = {"data": {"m_o_up_main": {"object": None}, "s_o_up": {"ref": sync_ref}}}
+    assert _layer(monkeypatch, reply) == {("o/up", "main"): (None, expected)}
+
+
+@pytest.mark.parametrize(
+    "reply", [None, {"data": {"m_o_up_main": {"object": None}, "s_o_up": {"ref": {"associatedPullRequests": None}}}}]
+)
+def test_unreadable_pull_requests_fail(monkeypatch: pytest.MonkeyPatch, reply: dict[str, Any] | None) -> None:
+    with pytest.raises(RuntimeError, match="pull-requests:read"):
+        _layer(monkeypatch, reply)

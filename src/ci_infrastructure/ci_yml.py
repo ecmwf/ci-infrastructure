@@ -16,6 +16,7 @@ from typing import Any, Final
 
 from ._github_api import EXECUTION_HPC_ATOS
 from .generate_downstream_ci import (
+    HPC_ENABLED,
     PACKAGE_RUNNER,
     REBUILD_JOB_ID,
     SLIM_RUNNER,
@@ -29,6 +30,7 @@ from .generate_downstream_ci import (
     _reader_mint_step,
     _rebuild_job,
     _render_doc,
+    _resolver_mint_step,
     container_credentials,
     upstream_repos,
 )
@@ -209,11 +211,11 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
     # Kinds that wait for their upstream artifacts before taking a build runner.
     waited = [k for k in kinds if has_deps and not _local_needs(m, k)]
 
-    approval: dict[str, Any] = {"runs-on": SLIM_RUNNER, "permissions": {"pull-requests": "write"}}
+    # No permissions of its own: the workflow's `contents: read` covers the gate and check-workflows.
+    approval: dict[str, Any] = {"runs-on": SLIM_RUNNER}
     approval_step: Step = {"uses": f"{_ACTIONS}/require-ci-approval@main"}
     if m.fork_pull_requests:
         approval["if"] = _NOT_A_FORKS_OWN_RUN
-        approval["permissions"]["contents"] = "read"
         approval_step["with"] = {"check-workflows": "true"}
     approval["steps"] = [approval_step]
     jobs: dict[str, Any] = {APPROVAL: approval}
@@ -232,7 +234,7 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
         outputs["dispatch-plans"] = "${{ steps.r.outputs.dispatch-plans }}"
         resolve_with["rebuild-missing"] = "true"
     resolve_steps: list[Step] = [
-        _reader_mint_step(repos),
+        _resolver_mint_step(repos),
         _checkout(m),
         {"id": "r", "uses": f"{_ACTIONS}/resolve-deps@main", "with": resolve_with},
     ]
@@ -252,9 +254,9 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
         jobs[HPC_GATE] = {
             "needs": APPROVAL,
             "runs-on": SLIM_RUNNER,
-            "permissions": {"pull-requests": "read"},
+            "permissions": {"pull-requests": "read", "statuses": "write"},
             "outputs": {"run": "${{ steps.gate.outputs.run }}"},
-            "steps": [{"id": "gate", "uses": f"{_ACTIONS}/hpc-gate@main"}],
+            "steps": [{"id": "gate", "uses": f"{_ACTIONS}/hpc-gate@main", "with": {"enabled": HPC_ENABLED}}],
         }
         for k in hpc_kinds:
             if k not in waited:
