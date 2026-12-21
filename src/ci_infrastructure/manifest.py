@@ -18,7 +18,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    StrictBool,
     StrictInt,
     ValidationError,
     ValidationInfo,
@@ -524,12 +523,11 @@ class MatrixKindTable(_Table):
         "`[package]`, or every `[packages]` entry when `[package]` is `meta`. With `publishes = false`, the "
         "packages it builds and tests against their deps without publishing them.",
     )
-    container_credentials: StrictBool | str = Field(
-        default=False,
+    container_credentials: str | None = Field(
+        default=None,
         alias="container-credentials",
-        description="Pull the leg's `container` with registry credentials: `true` for the "
-        '`ECCR_PULL_ROBOT_NAME`/`_TOKEN` secrets, or the prefix of another pair, e.g. `"ECCR_PULL_ATOS_CITESTER"` '
-        "for `ECCR_PULL_ATOS_CITESTER_NAME`/`_TOKEN`.",
+        description="Pull the leg's `container` with registry credentials: the prefix of a secret pair, e.g. "
+        '`"ECCR_PULL_ATOS_CITESTER"` for `ECCR_PULL_ATOS_CITESTER_NAME`/`_TOKEN`.',
     )
     ci: bool = Field(
         strict=True,
@@ -573,13 +571,11 @@ class MatrixKindTable(_Table):
             )
         return stripped
 
-    @field_validator("container_credentials")
+    @field_validator("container_credentials", mode="before")
     @classmethod
-    def _credentials_prefix(cls, v: bool | str) -> bool | str:
-        if isinstance(v, str) and not re.fullmatch(r"[A-Z][A-Z0-9_]*", v):
-            raise ValueError(
-                f"container-credentials must be true, false or a secret prefix like ECCR_PULL_ROBOT; got {v!r}"
-            )
+    def _credentials_prefix(cls, v: Any) -> Any:
+        if not isinstance(v, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", v):
+            raise ValueError(f"container-credentials must be a secret prefix like ECCR_PULL_ATOS_CITESTER; got {v!r}")
         return v
 
 

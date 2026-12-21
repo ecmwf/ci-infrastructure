@@ -532,6 +532,8 @@ def test_a_sibling_is_built_without_fallbacks_when_its_consumer_drops_them(
     assert {d["name"]: d for d in build["_resolved"]["deps"]}["middle"]["source"] == "triggered rebuild"
     [plan] = json.loads(out.read_text().split("dispatch-plans=", 1)[1].splitlines()[0])
     assert plan["repo"] == "o/middle" and plan["branch"] == "feature"
+    pins = out.read_text().split("\npins=", 1)[1].splitlines()[0]
+    assert plan["pin"] == pins and "o/base@" in pins
 
 
 def test_direct_deps_on_a_shared_upstream_fall_back_together(base_sha: list[Sha]) -> None:

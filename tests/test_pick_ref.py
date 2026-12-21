@@ -16,9 +16,10 @@ from conftest import REPO_ROOT, action_run_body, stub_gh
 FALLBACK = "develop"
 
 
-def _run(tmp_path: Path, branch: str, *, exists: bool) -> tuple[str, list[str]]:
+def _run(tmp_path: Path, branch: str, *, open_prs: int | None) -> tuple[str, list[str]]:
     gh_log = tmp_path / "gh-calls.log"
-    bindir = stub_gh(tmp_path, f'echo "$*" >> {gh_log}\nexit {0 if exists else 1}')
+    reply = "exit 1" if open_prs is None else f"echo {open_prs}"
+    bindir = stub_gh(tmp_path, f'echo "$*" >> {gh_log}\n{reply}')
 
     outputs = tmp_path / "outputs.txt"
     env = {
@@ -33,6 +34,10 @@ def _run(tmp_path: Path, branch: str, *, exists: bool) -> tuple[str, list[str]]:
     proc = subprocess.run(
         ["bash", "-c", action_run_body("pick-ref")], env=env, capture_output=True, text=True, check=False
     )
+    if open_prs is None:
+        assert proc.returncode == 1
+        assert "pull-requests:read" in proc.stderr
+        return "", []
     assert proc.returncode == 0, proc.stderr
     (ref,) = (line.removeprefix("ref=") for line in outputs.read_text().splitlines())
     calls = gh_log.read_text().splitlines() if gh_log.exists() else []
@@ -43,17 +48,21 @@ def _run(tmp_path: Path, branch: str, *, exists: bool) -> tuple[str, list[str]]:
     "branch", ["master", "develop", "try-new-CI", "feature-sync/foo", "features/foo", "sync-branch/foo", ""]
 )
 def test_a_non_sync_branch_is_never_probed(tmp_path: Path, branch: str) -> None:
-    assert _run(tmp_path, branch, exists=True) == (FALLBACK, [])
+    assert _run(tmp_path, branch, open_prs=1) == (FALLBACK, [])
 
 
 @pytest.mark.parametrize("branch", ["sync/foo", "feature/foo"])
-def test_a_sync_branch_is_used_where_it_exists(tmp_path: Path, branch: str) -> None:
-    ref, calls = _run(tmp_path, branch, exists=True)
+def test_a_sync_branch_is_used_where_it_has_an_open_pr(tmp_path: Path, branch: str) -> None:
+    ref, calls = _run(tmp_path, branch, open_prs=1)
     assert ref == branch
-    assert calls == [f"api repos/ecmwf/eckit/branches/{branch}"]
+    assert calls == [f"api -X GET repos/ecmwf/eckit/pulls -f state=open -f head=ecmwf:{branch} --jq length"]
 
 
-def test_a_missing_sync_branch_falls_back(tmp_path: Path) -> None:
-    ref, calls = _run(tmp_path, "feature/foo", exists=False)
+def test_a_sync_branch_without_open_pr_falls_back(tmp_path: Path) -> None:
+    ref, calls = _run(tmp_path, "feature/foo", open_prs=0)
     assert ref == FALLBACK
     assert len(calls) == 1
+
+
+def test_unreadable_pull_requests_fail(tmp_path: Path) -> None:
+    _run(tmp_path, "feature/foo", open_prs=None)

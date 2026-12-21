@@ -4,7 +4,7 @@
 
 name: Nightly cleanup
 
-# Age-based GC of vars.HPC_CI_REMOTE_WORK_DIR, over troika's ssh connection, and
+# Removes from citester's $SCRATCH what has not changed for a day, and
 # the oldest-written S3 objects down to half an assumed quota per bucket.
 on:
   schedule:
@@ -26,48 +26,44 @@ concurrency:
 
 jobs:
   hpc:
-    runs-on: hpc-submit
+    runs-on: hpc
     container:
-      image: eccr.ecmwf.int/private-ci-images/ubuntu24.04-internal-tools:latest
+      image: eccr.ecmwf.int/private-ci-images-atos-citester/ubuntu24.04-hpc-runner:latest
       credentials:
-        username: ${{ secrets.ECCR_PULL_ROBOT_NAME }}
-        password: ${{ secrets.ECCR_PULL_ROBOT_TOKEN }}
+        username: ${{ secrets.ECCR_PULL_ATOS_CITESTER_NAME }}
+        password: ${{ secrets.ECCR_PULL_ATOS_CITESTER_TOKEN }}
     steps:
       - uses: ecmwf/ci-infrastructure/actions/announce-image@main
 
-      - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
-
-      - name: Garbage-collect the cluster work dir
-        shell: bash
-        env:
-          REMOTE_WORK_DIR: ${{ vars.HPC_CI_REMOTE_WORK_DIR }}
-          TROIKA_USER: ${{ secrets.HPC_CI_SSH_USER }}
-          OLDER_THAN_DAYS: ${{ github.event.inputs.older-than-days || '1' }}
-          DRYRUN: ${{ github.event.inputs.dryrun || 'false' }}
-        run: |
-          set -euo pipefail
-          if [ -z "$REMOTE_WORK_DIR" ]; then
-            echo "::error::HPC_CI_REMOTE_WORK_DIR is empty; nothing to sweep." >&2
-            exit 1
-          fi
-          args=(
-            --site hpc-batch
-            --remote-work-dir "$REMOTE_WORK_DIR"
-            --older-than-days "$OLDER_THAN_DAYS"
-          )
-          if [ -n "$TROIKA_USER" ]; then args+=(--troika-user "$TROIKA_USER"); fi
-          if [ "$DRYRUN" = "true" ]; then args+=(--dryrun); fi
-          "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc gc "${args[@]}"
+      - name: Remove what has not changed lately
+        uses: ecmwf/ci-infrastructure/actions/execute-on-hpc-login@main
+        with:
+          site: hpc-batch
+          working-directory: $SCRATCH
+          env: |
+            DAYS=${{ inputs.older-than-days || '1' }}
+            DRYRUN=${{ inputs.dryrun || 'false' }}
+          run: |
+            minutes=$((DAYS * 1440))
+            action=(-exec rm -rf {} +)
+            if [ "$DRYRUN" = true ]; then action=(-print); fi
+            lfs quota -h -u "$USER" "$SCRATCH"
+            trap 'lfs quota -h -u "$USER" "$SCRATCH"' EXIT
+            # By ctime, as unpacking sets mtime back. A directory goes as a whole, unless something in it is
+            # newer. .ec_purge holds the reports of the system's own purge, which belong to root.
+            find "$SCRATCH" -mindepth 1 -maxdepth 5 -path "$SCRATCH/.ec_purge" -prune -o -cmin +"$minutes" \
+              -exec sh -c '[ -z "$(find "$1" -cmin -"$2" -print -quit)" ]' _ {} "$minutes" \; -prune "${action[@]}"
 
   s3:
     strategy:
       fail-fast: false
       matrix:
         store:
-          - {name: artifacts, quota-gb: 800, suffix: .tar.gz}
-          - {name: sccache, quota-gb: 150, suffix: ''}
+          - {name: artifacts, bucket-secret: ARTIFACT_S3_BUCKET, quota-gb: 800, suffix: .tar.gz}
+          - {name: sccache, bucket-secret: SCCACHE_BUCKET, quota-gb: 150, suffix: ''}
+          - {name: deploy, bucket-secret: DEPLOY_S3_BUCKET, quota-gb: 100, suffix: .tar.gz}
     name: s3 (${{ matrix.store.name }})
-    runs-on: arc-runner-normal
+    runs-on: ubuntu-latest
     container:
       image: eccr.ecmwf.int/public-ci-images/ubuntu24.04-base:latest
     steps:
@@ -80,8 +76,8 @@ jobs:
         env:
           ARTIFACT_S3_ENDPOINT: ${{ secrets.ARTIFACT_S3_ENDPOINT }}
           ARTIFACT_S3_REGION: ${{ secrets.ARTIFACT_S3_REGION }}
-          # gc reads its bucket from ARTIFACT_S3_BUCKET, for sccache too.
-          ARTIFACT_S3_BUCKET: ${{ matrix.store.name == 'sccache' && secrets.SCCACHE_BUCKET || secrets.ARTIFACT_S3_BUCKET }}
+          # gc reads its bucket from ARTIFACT_S3_BUCKET, whichever store it is.
+          ARTIFACT_S3_BUCKET: ${{ secrets[matrix.store.bucket-secret] }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           QUOTA_GB: ${{ matrix.store.quota-gb }}
@@ -91,4 +87,6 @@ jobs:
           set -euo pipefail
           args=(--percent 50 --quota-gb "$QUOTA_GB" --suffix "$SUFFIX")
           if [ "$DRYRUN" = "true" ]; then args+=(--dryrun); fi
-          "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.s3_store gc "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.s3_store gc "${args[@]}" | tee gc.log
+          # The object listing exceeds the 1 MiB a summary may have.
+          grep -v '^- ' gc.log >> "$GITHUB_STEP_SUMMARY"

@@ -138,7 +138,7 @@ and consists of these blocks:
    * - ``cmake_args``
      - empty, inside ``configure``; every line ends in ``\``
    * - ``build``
-     - ``cmake --build "$build" --parallel "$jobs"``
+     - ``cmake --build "$build" --parallel "$jobs"``, which keeps going past errors (``-k 0`` for Ninja, ``-k`` for Make)
    * - ``test``
      - ``ctest`` with ``ctest_args``, else ``-j "$test_jobs"``; skipped if ``tests`` is false
    * - ``install``
@@ -246,12 +246,78 @@ so a step that runs only on cancellation stops the submitter and cancels the job
 A new submission clears the artifact's staging directory,
 and the run removes it as soon as the job has finished or left the queue,
 since the dependencies it holds are a copy per artifact and nothing reads them afterwards.
-``nightly-cleanup.yml`` removes older trees under ``HPC_CI_REMOTE_WORK_DIR``,
-e.g. those of a run whose runner died,
-and prints the quota of the directory before and after, both in bytes and in files;
+``nightly-cleanup.yml`` runs as ``citester`` and removes from its ``$SCRATCH``
+every directory in which nothing changed for a day.
+Where something did change, it judges the subdirectories one by one in the same way, down to the fifth level.
+So use a new directory for each run, at most five levels below ``$SCRATCH``,
+e.g. ``$SCRATCH/<project>/<run id>``, and rely on nothing an earlier run left:
+caches and builds shared between runs may be removed at any time, in whole or in part.
+It also prints the quota of the directory before and after, both in bytes and in files;
 dispatched with ``dryrun: true`` it only lists them.
 The same workflow deletes the oldest-written S3 objects
-once a bucket holds more than half of its assumed quota (artifacts 800 GB, sccache 150 GB).
+once a bucket holds more than half of its assumed quota (artifacts 800 GB, sccache 150 GB, deploy 100 GB).
+
+Running a command on the cluster
+--------------------------------
+
+Two actions run a command on the cluster as ``run:`` does on the runner:
+:action:`execute-on-hpc-login` on a login node, for short work such as installing or a module file,
+and :action:`submit-to-hpc` as a SLURM job, for builds and tests.
+Both take inline bash in ``run``, or a script on the runner in ``script`` with its ``args``,
+and load ``modules``, export ``env``, and change to ``working-directory`` first.
+``env`` values arrive as given.
+``working-directory`` may name cluster variables such as ``$HPCPERM``,
+and so may an argument made only of letters, digits, and ``_ / . - = : + @ , $ { }``;
+any other argument arrives as given, so no value can run a command.
+
+Like ``run:`` on the runner, each job runs in a directory of its own:
+``<work dir>/runs/<repo>-<run id>-<attempt>-<job>-<matrix index>``, created if missing,
+which is also where :action:`checkout-to-hpc` checks out by default.
+The work dir comes from ``HPC_CI_REMOTE_WORK_DIR``, which a workflow sets once,
+since an action cannot read ``vars``.
+``cleanup: true`` removes the directory after the command succeeds;
+put it on the last step that uses it.
+After a failure the directory is kept for debugging,
+and the nightly cleanup removes it a day later, for citester.
+``cleanup`` removes nothing else: with another ``working-directory`` it fails,
+and :action:`remove-hpc-tree` removes any directory.
+
+.. code:: yaml
+
+   env:
+     HPC_CI_REMOTE_WORK_DIR: ${{ vars.HPC_CI_REMOTE_WORK_DIR }}
+
+   # ... in a job:
+   - uses: ecmwf/ci-infrastructure/actions/checkout-to-hpc@main
+     with:
+       site: ac-batch
+   - uses: ecmwf/ci-infrastructure/actions/submit-to-hpc@main
+     with:
+       site: ac-batch
+       modules: python3
+       sbatch: |
+         --time=00:10:00
+         --qos=nf
+       run: ./build.sh tests
+       cleanup: true
+
+:action:`execute-on-hpc-login` sends the program over ssh's standard input,
+so it is neither on a command line nor on the cluster's disk.
+That makes it the place for secrets on the cluster: ``env: TOKEN=${{ secrets.TOKEN }}``.
+While the command runs, the value is in its environment,
+and other CI jobs run as the same user,
+so pass short-lived tokens, such as ``github.token`` or one from :action:`mint-token`.
+:action:`submit-to-hpc` writes the program into the job script on the cluster,
+so its ``run`` and ``env`` must hold no secrets.
+
+:action:`submit-to-hpc` streams the job's output to the step log
+and fails the step when the job fails or the wait times out;
+a timeout, like cancelling the workflow, cancels the job.
+Its script and output are kept in the work dir's ``hpc-jobs`` after a failure
+and removed after a success.
+
+To migrate from ``ci-hpc-generic``, move the template into ``run``,
+its ``#SBATCH`` lines into ``sbatch``, and drop ``troika_user``.
 
 Moving directories
 ------------------
@@ -280,3 +346,46 @@ so quote a ``$SCRATCH/…`` path in a shell.
 
 :action:`remove-hpc-tree` goes last and without ``if:``,
 so that a failed job keeps its trees for debugging until the nightly cleanup.
+
+Checking out a repository on the cluster
+----------------------------------------
+
+:action:`checkout-to-hpc` is `actions/checkout <https://github.com/actions/checkout>`__ for the cluster:
+it checks out on the runner and copies the tree to ``remote-dir``,
+by default the job's own directory,
+``<work dir>/runs/<repo>-<run id>-<attempt>-<job>-<matrix index>``,
+which the nightly cleanup removes a day later.
+The work dir comes from ``HPC_CI_REMOTE_WORK_DIR``, since an action cannot read ``vars``;
+a workflow sets it once with ``HPC_CI_REMOTE_WORK_DIR: ${{ vars.HPC_CI_REMOTE_WORK_DIR }}`` in its ``env``.
+Another repository needs its own ``remote-dir``.
+Its other inputs and their defaults are those of ``actions/checkout``,
+so without any it checks out the commit that triggered the workflow, with ``github.token``.
+The token or ssh key stays on the runner:
+the cluster needs neither credentials nor network access to GitHub.
+
+.. code:: yaml
+
+   - uses: ecmwf/ci-infrastructure/actions/checkout-to-hpc@main
+     with:
+       repository: ecmwf/foo
+       ssh-key: ${{ secrets.FOO_DEPLOY_KEY }}
+       site: hpc-batch
+       remote-dir: $SCRATCH/github-ci/runs/foo-${{ github.run_id }}-${{ github.run_attempt }}
+
+Other private repositories, as here, take one of two credentials:
+
+- a deploy key, ``ssh-key``, for one repository, so one step per repository;
+- a token of a GitHub App from :action:`mint-token`, read-only and on the repositories named, for several.
+
+The tree is unpacked on the shared filesystem, where every later job finds it.
+Many small files make that slow: about 24,000 took between 5 and 16 minutes on Atos.
+For a large repository built in a single job, ``unpack: 'false'`` sends only the tarball,
+and the job unpacks it on its node-local disk:
+
+.. code:: bash
+
+   mkdir -p "$TMPDIR/src"
+   zstd -dc "$TARBALL" | tar -xf - -C "$TMPDIR/src"
+
+with ``TARBALL`` set from ``steps.src.outputs.tarball``.
+:action:`remove-hpc-tree` on ``remote-dir`` removes the tarball too.

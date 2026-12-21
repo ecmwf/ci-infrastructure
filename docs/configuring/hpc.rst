@@ -53,8 +53,7 @@ The manifest
    options = "eckit-geo"
 
 ``container-credentials`` names the pair of secrets the image is pulled with,
-here ``ECCR_PULL_ATOS_CITESTER_NAME`` and ``ECCR_PULL_ATOS_CITESTER_TOKEN``;
-``true`` stands for ``ECCR_PULL_ROBOT_NAME`` and ``ECCR_PULL_ROBOT_TOKEN``.
+here ``ECCR_PULL_ATOS_CITESTER_NAME`` and ``ECCR_PULL_ATOS_CITESTER_TOKEN``.
 ``job-script`` points to the build script, and every field of a leg is passed to it.
 It is a leg field, so a leg may bring its own build script.
 A build on the HPC usually needs control over the exact modules, the job's resources and the like,
@@ -146,3 +145,7 @@ and its log shows every rendered job script before it is submitted.
 The blocks, the fields a template may use and their defaults are in :doc:`../reference/hpc`.
 On a pull request the HPC legs run only with the label ``run-hpc-ci``, unless ``hpc-ci-not-needed`` waives them, and report their own required status;
 see :doc:`ci-yml` for the jobs this takes.
+
+While the HPC is unreachable, the organisation variable ``HPC_CI_ENABLED`` set to ``false`` switches the HPC legs of every repository off:
+:action:`hpc-gate` skips them and posts ``ci-result/hpc-atos`` as success, whatever the labels.
+Set it to ``true``, or delete it, to switch them back on.

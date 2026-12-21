@@ -29,105 +29,59 @@ title = "Regenerate downstream-CI workflows"
 [repos.mars-hpss]
 [repos.mars-adsm]
 [repos.mars-server-bundle]
+[repos.mars-client]
 [repos.mars-client-cpp]
-
+[repos.kronos]
+[repos.ecflow-light]
+[repos.infero]
+[repos.hermes-server]
+[repos.qubed]
+[repos.skinnywms]
+[repos.plume]
+[repos.plume-plugin-extreme-events]
 [repos.odc]
-labels = ["downstream-ci-not-needed"]
-
 [repos.zfdb]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
+[repos.conflator]
+[repos.covjsonkit]
+[repos.findlibs]
+[repos.hyve]
+[repos.multiurl]
+[repos.thermofeel]
+[repos.troika]
+[repos.atlas-orca]
+[repos.eccodes-python]
+[repos.pyodc]
+[repos.polytope]
+[repos.cfgrib]
+[repos.pdbufr]
+[repos.earthkit-data]
+[repos.earthkit-geo]
+[repos.earthkit-hydro]
+[repos.earthkit-plots]
+[repos.earthkit-time]
+[repos.earthkit-transforms]
+[repos.earthkit-utils]
 
 [repos.anemoi-utils]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
 title = "chore: Regenerate downstream-CI workflows"
 
 [repos.anemoi-transform]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
 title = "chore: Regenerate downstream-CI workflows"
 
 [repos.anemoi-datasets]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
 title = "chore: Regenerate downstream-CI workflows"
 
 [repos.anemoi-inference]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
 title = "chore: Regenerate downstream-CI workflows"
 
 [repos.anemoi-plugins]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed"]
 title = "chore: Regenerate downstream-CI workflows"
 
 [repos.anemoi-core]
-mode = "pr"
 labels = ["downstream-ci-not-needed", "hpc-ci-not-needed", "ATS Approval Not Needed", "expensive-tests-not-needed"]
 title = "chore: Regenerate downstream-CI workflows"
-
-[repos.conflator]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.covjsonkit]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.earthkit-time]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.earthkit-utils]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.findlibs]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.hyve]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.multiurl]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.thermofeel]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.troika]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.atlas-orca]
-mode = "pr"
-labels = []
-
-[repos.eccodes-python]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.pyodc]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.polytope]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.cfgrib]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.pdbufr]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]
-
-[repos.earthkit-geo]
-mode = "pr"
-labels = ["downstream-ci-not-needed"]

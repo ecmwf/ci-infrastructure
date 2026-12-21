@@ -31,7 +31,10 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token || github.token }}
-        MATRIX_JSON: ${{ inputs.matrix }}
         KINDS: ${{ inputs.kinds }}
+      # Not an env var or argument: the matrix can pass the 128 KiB a single one may hold.
+      # Safe in a quoted heredoc, as no line of a JSON output can equal the delimiter.
       run: |
-        "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.wait_for_deps --matrix-json "$MATRIX_JSON" --kinds "$KINDS"
+        "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.wait_for_deps --matrix-json - --kinds "$KINDS" <<'CI_WAIT_MATRIX_EOF'
+        ${{ inputs.matrix }}
+        CI_WAIT_MATRIX_EOF

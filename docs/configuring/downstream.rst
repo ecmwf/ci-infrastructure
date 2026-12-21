@@ -39,8 +39,9 @@ A missing artifact is rebuilt unless that commit's ``CI`` was red:
 on the declared ref or sync branch through ``rebuild-request``,
 for any other commit, such as one under test, by re-running that commit's ``CI``.
 A fork's commit is never rebuilt.
-A consumer under test against an upstream commit passes that pin on with ``rebuild-request``,
-so a producer between the two is rebuilt against the same commit.
+A consumer passes the commits it resolved its deps at on with ``rebuild-request``,
+so a producer between the two is rebuilt against the same commits,
+also when only the consumer and an upstream share a sync branch.
 Only a run of the artifact's lane counts as in flight: ``CI``, or the ``cross-repo-trigger`` workflow of that lane.
 A run marks the artifacts it builds in the artifact store (``<artifact-name>.run-<run-id>``) once it has resolved its deps;
 a consumer waits for a run in flight only if the run marked the artifact it needs.
@@ -213,7 +214,7 @@ The downstream workflow can also be started by hand for a pull request, with a l
 see :doc:`fork-pull-requests`.
 
 To merge, a pull request needs exactly one ``run-downstream-ci:*`` label
-or the explicit opt-out ``downstream-ci-not-needed``;
+or the explicit opt-out ``downstream-ci-not-needed``, not both: a level label beside the opt-out fails the statuses and dispatches nothing;
 the lanes' statuses ``downstream/runner`` and ``downstream/hpc-atos`` are the required checks.
 Until a pull request decides, nothing posts them, so they block as *Expected*.
 :action:`post-downstream-decision` sets them to success for the opt-out,
