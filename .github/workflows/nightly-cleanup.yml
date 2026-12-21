@@ -37,21 +37,15 @@ jobs:
 
       - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
 
-      - name: Garbage-collect the cluster work dir
+      - name: Garbage-collect the scratch dir
         shell: bash
         env:
-          REMOTE_WORK_DIR: ${{ vars.HPC_CI_REMOTE_WORK_DIR }}
           OLDER_THAN_DAYS: ${{ github.event.inputs.older-than-days || '1' }}
           DRYRUN: ${{ github.event.inputs.dryrun || 'false' }}
         run: |
           set -euo pipefail
-          if [ -z "$REMOTE_WORK_DIR" ]; then
-            echo "::error::HPC_CI_REMOTE_WORK_DIR is empty; nothing to sweep." >&2
-            exit 1
-          fi
           args=(
             --site hpc-batch
-            --remote-work-dir "$REMOTE_WORK_DIR"
             --scratch-dir "\$SCRATCH"
             --older-than-days "$OLDER_THAN_DAYS"
           )

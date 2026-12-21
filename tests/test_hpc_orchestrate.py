@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ from click.testing import CliRunner
 from conftest import FakeProc
 
 from ci_infrastructure._errors import CIError
-from ci_infrastructure.hpc import jobscript
+from ci_infrastructure.hpc import gc_remote, jobscript
 from ci_infrastructure.hpc import orchestrate as orch
 from ci_infrastructure.hpc.orchestrate import (
     RemotePaths,
@@ -402,79 +403,60 @@ class _LocalConn:
         return subprocess.Popen(argv, **kwargs)
 
 
-def _aged_tree(root: Path, old: float = 10 * 86400) -> None:
-    for sub in ("staging", "install"):
-        for name in ("old-a", "old-b", "fresh"):
-            entry = root / sub / name
-            entry.mkdir(parents=True)
-            (entry / "f").write_text("x")
-            if name.startswith("old"):
-                past = entry.stat().st_mtime - old
-                os.utime(entry, (past, past))
+def _tree(root: Path, *paths: str) -> None:
+    for path in paths:
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text("x")
+
+
+def test_gc_removes_only_what_did_not_change_down_to_the_fifth_level(tmp_path: Path) -> None:
+    _tree(tmp_path, "build-old/f", "prepml/1/f", "module/eckit/old/f", "a/b/c/d/e/f", "deep/2/3/4/5/6/old")
+    time.sleep(0.05)
+    cutoff = time.time()
+    time.sleep(0.05)
+    _tree(tmp_path, "build-new/f", "prepml/2/f", "module/eckit/new/f", "a/b/c/d/new", "deep/2/3/4/5/6/new")
+    # An unpacked file carries its old mtime.
+    os.utime(tmp_path / "build-new/f", (0, 0))
+    paths, _ = gc_remote.stale(str(tmp_path), cutoff)
+    assert sorted(os.path.relpath(p, tmp_path) for p in paths) == [
+        "a/b/c/d/e",
+        "build-old",
+        "deep",
+        "module/eckit/old",
+        "prepml/1",
+    ]
 
 
 @pytest.mark.parametrize("dryrun", [True, False])
 def test_gc_counts_what_it_removes(tmp_path: Path, capsys: pytest.CaptureFixture[str], dryrun: bool) -> None:
-    _aged_tree(tmp_path)
-    run_gc(_LocalConn(), remote_work_dir=str(tmp_path), older_than_days=7, dryrun=dryrun)
-    out = capsys.readouterr().out
-    verb = "would remove" if dryrun else "removed"
-    assert f"gc: {tmp_path}: {verb} 4 entries" in out
-    left = sorted(p.name for p in (tmp_path / "staging").iterdir())
-    assert left == (["fresh", "old-a", "old-b"] if dryrun else ["fresh"])
-
-
-def test_gc_one_day_removes_what_is_older_than_24_hours(tmp_path: Path) -> None:
-    _aged_tree(tmp_path, old=1.5 * 86400)
-    run_gc(_LocalConn(), remote_work_dir=str(tmp_path), older_than_days=1)
-    assert sorted(p.name for p in (tmp_path / "staging").iterdir()) == ["fresh"]
-
-
-def _age(path: Path) -> None:
-    os.utime(path, (0, 0))
-
-
-def test_gc_sweeps_the_scratch_dir_through_a_symlink(tmp_path: Path) -> None:
     real, link = tmp_path / "real", tmp_path / "link"
     link.symlink_to(real)
-    for name in ("build-old", "build-new", "github-artifacts-cache/old", "github-artifacts-cache/new", ".ec_purge"):
-        (real / name).mkdir(parents=True)
-    for sub in ("runs", "pproc-flow"):
-        for name in ("old", "new"):
-            (real / "github-ci" / sub / name).mkdir(parents=True)
-        _age(real / "github-ci" / sub / "old")
-    for name in ("build-old", "github-artifacts-cache/old", ".ec_purge", "github-ci"):
-        _age(real / name)
-    run_gc(_LocalConn(), remote_work_dir=f"{link}/github-ci", older_than_days=1, scratch_dir=str(link))
-    left = sorted(str(p.relative_to(real)) for p in real.rglob("*"))
-    assert left == [
-        ".ec_purge",
-        "build-new",
-        "github-artifacts-cache",
-        "github-artifacts-cache/new",
-        "github-ci",
-        "github-ci/pproc-flow",
-        "github-ci/pproc-flow/new",
-        "github-ci/runs",
-        "github-ci/runs/new",
-    ]
+    _tree(real, "build/f", "with\nnewline/f", ".ec_purge/report")
+    time.sleep(0.05)
+    run_gc(_LocalConn(), scratch_dir=str(link), older_than_days=0, dryrun=dryrun)
+    out = capsys.readouterr().out
+    assert f"gc: {link}: {'would remove' if dryrun else 'removed'} 2 entries" in out
+    left = sorted(p.name for p in real.iterdir())
+    assert left == ([".ec_purge", "build", "with\nnewline"] if dryrun else [".ec_purge"])
 
 
-def test_gc_refuses_a_scratch_dir_that_does_not_hold_the_work_dir(tmp_path: Path) -> None:
-    with pytest.raises(CIError, match="not directly under"):
-        run_gc(_LocalConn(), remote_work_dir="/a/github-ci", older_than_days=1, scratch_dir=str(tmp_path))
+def test_gc_keeps_what_is_newer(tmp_path: Path) -> None:
+    _tree(tmp_path, "build/f")
+    run_gc(_LocalConn(), scratch_dir=str(tmp_path), older_than_days=1)
+    assert (tmp_path / "build/f").exists()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads unreadable directories")
-def test_gc_fails_when_find_fails_but_sweeps_the_rest(tmp_path: Path) -> None:
-    _aged_tree(tmp_path)
-    (tmp_path / "staging").chmod(0)
+@pytest.mark.skipif(os.geteuid() == 0, reason="root removes from read-only directories")
+def test_gc_fails_when_rm_fails_but_removes_the_rest(tmp_path: Path) -> None:
+    _tree(tmp_path, "locked/f", "other/f")
+    (tmp_path / "locked").chmod(0o500)
+    time.sleep(0.05)
     try:
-        with pytest.raises(CIError, match="GC of .*staging"):
-            run_gc(_LocalConn(), remote_work_dir=str(tmp_path), older_than_days=7)
+        with pytest.raises(CIError, match="GC of .* failed"):
+            run_gc(_LocalConn(), scratch_dir=str(tmp_path), older_than_days=0)
     finally:
-        (tmp_path / "staging").chmod(0o755)
-    assert [p.name for p in (tmp_path / "install").iterdir()] == ["fresh"]
+        (tmp_path / "locked").chmod(0o755)
+    assert [p.name for p in tmp_path.iterdir()] == ["locked"]
 
 
 def test_drop_staging_removes_the_tree_and_releases_the_lock(tmp_path: Path) -> None:

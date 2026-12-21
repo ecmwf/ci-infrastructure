@@ -33,7 +33,7 @@ import click
 from .. import s3_store
 from .._errors import CIError
 from .._github_api import EXECUTION_HPC_ATOS, write_outputs
-from . import jobscript, login, transfer
+from . import gc_remote, jobscript, login, transfer
 from .site import SlurmSiteLike, ensure_batch_site, load_site, resolve_remote_path
 
 ACTIVE_STATES: Final = frozenset(
@@ -338,49 +338,15 @@ def parse_job_env(lines: str) -> dict[str, str]:
     return env
 
 
-#: Dirs of the legacy CI and CD in $SCRATCH that stay in use, so that only their entries age.
-GC_SCRATCH_SUBDIRS: Final = ("github-artifacts-cache", "dry-run-install")
-#: The system's purge dir in $SCRATCH, which the user may not remove.
-_EC_PURGE: Final = ".ec_purge"
-
-
-def run_gc(
-    conn: Any, *, remote_work_dir: str, older_than_days: int, dryrun: bool = False, scratch_dir: str | None = None
-) -> None:
-    """Sweep what the work dir's subdirs hold and, with ``scratch_dir``, everything next to the work dir."""
-    work_dir = remote_work_dir.rstrip("/")
-    sweeps = [(work_dir, 2, "")]
-    if scratch_dir:
-        scratch = scratch_dir.rstrip("/")
-        if PurePosixPath(work_dir).parent != PurePosixPath(scratch):
-            raise CIError(f"gc: the work dir {work_dir} is not directly under the scratch dir {scratch}")
-        sweeps += [(f"{scratch}/{sub}", 1, "") for sub in GC_SCRATCH_SUBDIRS]
-        kept = (PurePosixPath(work_dir).name, _EC_PURGE)
-        sweeps.append((scratch, 1, "".join(f"! -name {shlex.quote(name)} " for name in kept)))
-    # -print in both modes: the listing is what gets counted.
-    action = "-print" if dryrun else "-print -exec rm -rf {} +"
-    failures: list[str] = []
-    for base, depth, keep in sweeps:
-        # The trailing slash makes find follow a symlink, as /scratch/$USER is one.
-        quoted = shlex.quote(f"{base}/")
-        # -mmin, not -mtime: -mtime +1 rounds the age down to whole days and so spares 47 hours.
-        find = f"find {quoted} -mindepth {depth} -maxdepth {depth} {keep}-mmin +{older_than_days * 1440} {action}"
-        proc = conn.execute(
-            ["bash", "-c", f"if test -d {quoted}; then {find}; fi"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-        stdout, stderr = proc.communicate()
-        listing = transfer.output_text(stdout).strip()
-        count = len(listing.splitlines()) if listing else 0
-        verb = "would remove" if dryrun else "removed"
-        if proc.returncode != 0:
-            detail = transfer.output_text(stderr).strip()[-2000:]
-            failures.append(f"GC of {base} failed (exit {proc.returncode}): {detail}")
-            continue
-        print(f"gc: {base}: {verb} {count} entries")
-        if dryrun and keep:
-            print(listing)
-    if failures:
-        raise CIError("\n".join(failures))
+def run_gc(conn: Any, *, scratch_dir: str, older_than_days: int, dryrun: bool = False) -> None:
+    """Run ``gc_remote.py`` on the cluster, where walking the tree is not a round trip per directory."""
+    program = Path(gc_remote.__file__).read_bytes()
+    argv = ["/usr/bin/python3", "-I", "-", scratch_dir, str(older_than_days), "dryrun" if dryrun else "remove"]
+    proc = conn.execute(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    stdout, _ = proc.communicate(program)
+    print(transfer.output_text(stdout).rstrip())
+    if proc.returncode != 0:
+        raise CIError(f"GC of {scratch_dir} failed (exit {proc.returncode}); see above.")
 
 
 def drop_staging(conn: Any, paths: RemotePaths, *, run_id: str) -> None:
@@ -850,19 +816,13 @@ def cancel(
     print(f"cancel: requested cancellation of job {found} for '{artifact_name}' (status: {status}).")
 
 
-@main.command("gc", help="Remove per-artifact trees under the cluster work dir older than N days.")
+@main.command("gc", help="Remove everything in a cluster dir that has not changed for N days.")
 @_site_options
-@click.option(
-    "--remote-work-dir",
-    "remote_work_dir",
-    required=True,
-    help="Cluster work dir to sweep. May name cluster variables (e.g. '$SCRATCH/github-ci').",
-)
 @click.option(
     "--scratch-dir",
     "scratch_dir",
-    default=None,
-    help="Parent of the work dir, whose other entries are swept too (e.g. '$SCRATCH').",
+    required=True,
+    help="Cluster dir to sweep. May name cluster variables (e.g. '$SCRATCH').",
 )
 @click.option("--older-than-days", "older_than_days", type=int, default=1, help="Age threshold in days (default: 1)")
 @click.option("--dryrun", is_flag=True, default=False, help="List what would be removed; delete nothing")
@@ -870,24 +830,17 @@ def gc(
     site_name: str,
     troika_config: str | None,
     troika_user: str | None,
-    remote_work_dir: str,
-    scratch_dir: str | None,
+    scratch_dir: str,
     older_than_days: int,
     dryrun: bool,
 ) -> None:
     site = load_site(site_name, config_path=troika_config, user=troika_user)
-    resolved = resolve_remote_path(site._connection, remote_work_dir)
-    scratch = resolve_remote_path(site._connection, scratch_dir) if scratch_dir else None
+    resolved = resolve_remote_path(site._connection, scratch_dir)
+    _require_nested_remote_path("gc", scratch_dir, resolved)
     print("gc: quota before:")
     report_quota(site._connection, resolved)
     try:
-        run_gc(
-            site._connection,
-            remote_work_dir=resolved,
-            older_than_days=older_than_days,
-            dryrun=dryrun,
-            scratch_dir=scratch,
-        )
+        run_gc(site._connection, scratch_dir=resolved, older_than_days=older_than_days, dryrun=dryrun)
     finally:
         print("gc: quota after:")
         report_quota(site._connection, resolved)
