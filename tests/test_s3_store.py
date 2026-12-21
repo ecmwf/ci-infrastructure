@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -48,8 +49,11 @@ class FakeS3:
         self.objects[key] = data
         self.written[key] = written
 
-    def delete_object(self, Bucket: str, Key: str) -> None:  # noqa: N803
-        del self.objects[Key], self.written[Key]
+    def delete_objects(self, Bucket: str, Delete: Mapping[str, Any]) -> dict[str, Any]:  # noqa: N803
+        assert len(Delete["Objects"]) <= 1000
+        for obj in Delete["Objects"]:
+            del self.objects[obj["Key"]], self.written[obj["Key"]]
+        return {}
 
     def get_bucket_versioning(self, Bucket: str) -> dict[str, str]:  # noqa: N803
         return self.versioning
@@ -237,6 +241,24 @@ def test_gc_against_a_quota(fake: FakeS3) -> None:
     _fill(fake)
     s3_store.gc(percent=50, quota=60, dryrun=False, client=fake)
     assert sorted(fake.objects) == ["a1.tar.gz", "a2.tar.gz", "a3.tar.gz"]
+
+
+def test_gc_deletes_in_batches(fake: FakeS3) -> None:
+    for i in range(5000):
+        fake.put(f"{i}.tar.gz", b"x", NOW - timedelta(minutes=i))
+    s3_store.gc(percent=50, quota=None, dryrun=False, client=fake)
+    assert len(fake.objects) == 2500
+
+
+def test_gc_fails_when_a_delete_fails() -> None:
+    class Denied(FakeS3):
+        def delete_objects(self, Bucket: str, Delete: Mapping[str, Any]) -> dict[str, Any]:  # noqa: N803
+            return {"Errors": [{"Key": Delete["Objects"][0]["Key"], "Code": "AccessDenied"}]}
+
+    fake = Denied()
+    _fill(fake)
+    with pytest.raises(CIError, match="1 of 2 deletes failed.*AccessDenied"):
+        s3_store.gc(percent=50, quota=None, dryrun=False, client=fake)
 
 
 def test_gc_dryrun_deletes_nothing(fake: FakeS3) -> None:

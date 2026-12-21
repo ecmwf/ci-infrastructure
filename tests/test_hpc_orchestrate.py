@@ -10,7 +10,7 @@ import json
 import os
 import subprocess
 from collections.abc import Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final
 
@@ -22,7 +22,6 @@ from ci_infrastructure._errors import CIError
 from ci_infrastructure.hpc import jobscript
 from ci_infrastructure.hpc import orchestrate as orch
 from ci_infrastructure.hpc.orchestrate import (
-    GC_SUBDIRS,
     RemotePaths,
     Verdict,
     _echo_remote_output,
@@ -396,15 +395,6 @@ def test_jobscript_exports_the_install_archive_path() -> None:
     assert jobscript.install_archive_path("/scratch/install/art") == "/scratch/install/art.install.tar.zst"
 
 
-def test_gc_sweeps_every_tree_a_build_creates() -> None:
-    build_dirs = {str(PurePosixPath(p).parent) for p in RemotePaths.derive("/scratch/ci", "art")}
-    swept = {f"/scratch/ci/{sub}" for sub in GC_SUBDIRS}
-    assert build_dirs <= swept, f"unswept build trees: {sorted(build_dirs - swept)}"
-    # transfer-e2e holds smoke-test-hpc.yml's per-run trees, runs those of the HPC run actions; both are
-    # left behind on failure on purpose.
-    assert swept - build_dirs == {"/scratch/ci/transfer-e2e", "/scratch/ci/runs"}
-
-
 class _LocalConn:
     """Runs the remote command here, as troika's ssh connection would there."""
 
@@ -429,8 +419,7 @@ def test_gc_counts_what_it_removes(tmp_path: Path, capsys: pytest.CaptureFixture
     run_gc(_LocalConn(), remote_work_dir=str(tmp_path), older_than_days=7, dryrun=dryrun)
     out = capsys.readouterr().out
     verb = "would remove" if dryrun else "removed"
-    assert f"gc: {tmp_path}/staging: {verb} 2 entries" in out
-    assert f"gc: {tmp_path}/hpc-jobs: {verb} 0 entries" in out
+    assert f"gc: {tmp_path}: {verb} 4 entries" in out
     left = sorted(p.name for p in (tmp_path / "staging").iterdir())
     assert left == (["fresh", "old-a", "old-b"] if dryrun else ["fresh"])
 
@@ -441,15 +430,51 @@ def test_gc_one_day_removes_what_is_older_than_24_hours(tmp_path: Path) -> None:
     assert sorted(p.name for p in (tmp_path / "staging").iterdir()) == ["fresh"]
 
 
+def _age(path: Path) -> None:
+    os.utime(path, (0, 0))
+
+
+def test_gc_sweeps_the_scratch_dir_through_a_symlink(tmp_path: Path) -> None:
+    real, link = tmp_path / "real", tmp_path / "link"
+    link.symlink_to(real)
+    for name in ("build-old", "build-new", "github-artifacts-cache/old", "github-artifacts-cache/new", ".ec_purge"):
+        (real / name).mkdir(parents=True)
+    for sub in ("runs", "pproc-flow"):
+        for name in ("old", "new"):
+            (real / "github-ci" / sub / name).mkdir(parents=True)
+        _age(real / "github-ci" / sub / "old")
+    for name in ("build-old", "github-artifacts-cache/old", ".ec_purge", "github-ci"):
+        _age(real / name)
+    run_gc(_LocalConn(), remote_work_dir=f"{link}/github-ci", older_than_days=1, scratch_dir=str(link))
+    left = sorted(str(p.relative_to(real)) for p in real.rglob("*"))
+    assert left == [
+        ".ec_purge",
+        "build-new",
+        "github-artifacts-cache",
+        "github-artifacts-cache/new",
+        "github-ci",
+        "github-ci/pproc-flow",
+        "github-ci/pproc-flow/new",
+        "github-ci/runs",
+        "github-ci/runs/new",
+    ]
+
+
+def test_gc_refuses_a_scratch_dir_that_does_not_hold_the_work_dir(tmp_path: Path) -> None:
+    with pytest.raises(CIError, match="not directly under"):
+        run_gc(_LocalConn(), remote_work_dir="/a/github-ci", older_than_days=1, scratch_dir=str(tmp_path))
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads unreadable directories")
-def test_gc_fails_when_find_fails(tmp_path: Path) -> None:
+def test_gc_fails_when_find_fails_but_sweeps_the_rest(tmp_path: Path) -> None:
     _aged_tree(tmp_path)
     (tmp_path / "staging").chmod(0)
     try:
-        with pytest.raises(CIError, match="GC of .*/staging failed"):
+        with pytest.raises(CIError, match="GC of .*staging"):
             run_gc(_LocalConn(), remote_work_dir=str(tmp_path), older_than_days=7)
     finally:
         (tmp_path / "staging").chmod(0o755)
+    assert [p.name for p in (tmp_path / "install").iterdir()] == ["fresh"]
 
 
 def test_drop_staging_removes_the_tree_and_releases_the_lock(tmp_path: Path) -> None:

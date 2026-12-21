@@ -47,7 +47,7 @@ class _S3Client(Protocol):
     def get_object(self, *, Bucket: str, Key: str) -> Any: ...
     def put_object(self, *, Bucket: str, Key: str, Body: bytes | BinaryIO, IfNoneMatch: str = ...) -> Any: ...
     def list_objects_v2(self, *, Bucket: str, Prefix: str, ContinuationToken: str = ...) -> Any: ...
-    def delete_object(self, *, Bucket: str, Key: str) -> Any: ...
+    def delete_objects(self, *, Bucket: str, Delete: Any) -> Any: ...
     def get_bucket_versioning(self, *, Bucket: str) -> Any: ...
 
 
@@ -353,9 +353,19 @@ def gc(
     print(f"{verb} {len(plan)} oldest-written objects ({_gb(sum(o.size for o in plan))}):")
     for obj in plan:
         print(f"- {obj.key} (written {obj.last_modified:%Y-%m-%d}, {_gb(obj.size)})")
-        if not dryrun:
-            s3.delete_object(Bucket=_bucket(), Key=obj.key)
+    if not dryrun:
+        _delete(s3, [obj.key for obj in plan])
     return plan
+
+
+def _delete(s3: _S3Client, keys: Sequence[str]) -> None:
+    """In batches of 1000, the most S3 takes: one request per object took over 6 hours for the sccache bucket."""
+    errors: list[Any] = []
+    for i in range(0, len(keys), 1000):
+        batch = {"Objects": [{"Key": key} for key in keys[i : i + 1000]], "Quiet": True}
+        errors += s3.delete_objects(Bucket=_bucket(), Delete=batch).get("Errors", [])
+    if errors:
+        raise CIError(f"{len(errors)} of {len(keys)} deletes failed, the first: {errors[0]}")
 
 
 @click.group(help="Publish/download/check artifacts in the S3 artifact store.")

@@ -246,9 +246,10 @@ so a step that runs only on cancellation stops the submitter and cancels the job
 A new submission clears the artifact's staging directory,
 and the run removes it as soon as the job has finished or left the queue,
 since the dependencies it holds are a copy per artifact and nothing reads them afterwards.
-``nightly-cleanup.yml`` runs as ``citester`` and removes older trees under ``HPC_CI_REMOTE_WORK_DIR``,
-e.g. those of a run whose runner died,
-and prints the quota of the directory before and after, both in bytes and in files;
+``nightly-cleanup.yml`` runs as ``citester`` and removes everything older than a day from its ``$SCRATCH``:
+the trees under ``HPC_CI_REMOTE_WORK_DIR``, e.g. those of a run whose runner died,
+and what the legacy CI and any other job left next to it.
+It also prints the quota of the directory before and after, both in bytes and in files;
 dispatched with ``dryrun: true`` it only lists them.
 The same workflow deletes the oldest-written S3 objects
 once a bucket holds more than half of its assumed quota (artifacts 800 GB, sccache 150 GB, deploy 100 GB).

@@ -4,7 +4,7 @@
 
 name: Nightly cleanup
 
-# Age-based GC of vars.HPC_CI_REMOTE_WORK_DIR, as citester over troika's ssh connection, and
+# Age-based GC of citester's whole $SCRATCH, over troika's ssh connection, and
 # the oldest-written S3 objects down to half an assumed quota per bucket.
 on:
   schedule:
@@ -52,6 +52,7 @@ jobs:
           args=(
             --site hpc-batch
             --remote-work-dir "$REMOTE_WORK_DIR"
+            --scratch-dir "\$SCRATCH"
             --older-than-days "$OLDER_THAN_DAYS"
           )
           if [ "$DRYRUN" = "true" ]; then args+=(--dryrun); fi
@@ -90,4 +91,6 @@ jobs:
           set -euo pipefail
           args=(--percent 50 --quota-gb "$QUOTA_GB" --suffix "$SUFFIX")
           if [ "$DRYRUN" = "true" ]; then args+=(--dryrun); fi
-          "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.s3_store gc "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.s3_store gc "${args[@]}" | tee gc.log
+          # The object listing exceeds the 1 MiB a summary may have.
+          grep -v '^- ' gc.log >> "$GITHUB_STEP_SUMMARY"
