@@ -27,7 +27,40 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
+    # inline: _ensure-python-ci-infrastructure
+    - id: _ensure-python-ci-infrastructure--locate
+      shell: bash
+      env:
+        FORCE_REINSTALL_INPUT: ''
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/locate.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/locate.sh"
+    - id: _ensure-python-ci-infrastructure--restore
+      if: steps._ensure-python-ci-infrastructure--locate.outputs.cache-key != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    - id: _ensure-python-ci-infrastructure--install
+      shell: bash
+      env:
+        BAKED: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.baked }}
+        FORCE: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.force }}
+        REPO_ROOT: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.repo-root }}
+        PYTHON: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.python }}
+        VENV: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/install.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/install.sh"
+    - id: _ensure-python-ci-infrastructure--3
+      if: steps._ensure-python-ci-infrastructure--locate.outputs.cache-key != '' && steps._ensure-python-ci-infrastructure--restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps._ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    # end inline: _ensure-python-ci-infrastructure
 
     - id: check
       shell: bash
@@ -38,14 +71,40 @@ runs:
         set -euo pipefail
         "$CI_INFRASTRUCTURE_PYTHON" -I -m ci_infrastructure.dispatch_producers --repositories "$REPOSITORIES" --check
 
+    # inline: mint-token
+    #   id: token
+    #   if: steps.check.outputs.repositories != ''
+    #   with:
+    #     client-id: ${{ inputs.client-id }}
+    #     private-key: ${{ inputs.app-private-key }}
+    #     repositories: ${{ steps.check.outputs.repositories }}
+    #     permissions: actions:write
+    - id: token--check
+      if: steps.check.outputs.repositories != ''
+      shell: bash
+      env:
+        OWNER: ${{ github.repository_owner }}
+        REPOSITORIES: ${{ steps.check.outputs.repositories }}
+        PERMISSIONS: actions:write
+      run: |
+        d="$GITHUB_ACTION_PATH/../mint-token"
+        [ -f "$d/check.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../mint-token"
+        bash "$d/check.sh"
     - id: token
       if: steps.check.outputs.repositories != ''
-      uses: ecmwf/ci-infrastructure/actions/mint-token@main
+      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
       with:
         client-id: ${{ inputs.client-id }}
         private-key: ${{ inputs.app-private-key }}
-        repositories: ${{ steps.check.outputs.repositories }}
-        permissions: actions:write
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ steps.token--check.outputs.repositories }}
+        permission-actions: ${{ steps.token--check.outputs.actions }}
+        permission-administration: ${{ steps.token--check.outputs.administration }}
+        permission-checks: ${{ steps.token--check.outputs.checks }}
+        permission-contents: ${{ steps.token--check.outputs.contents }}
+        permission-issues: ${{ steps.token--check.outputs.issues }}
+        permission-pull-requests: ${{ steps.token--check.outputs.pull-requests }}
+    # end inline: mint-token
 
     - if: steps.check.outputs.repositories != ''
       shell: bash

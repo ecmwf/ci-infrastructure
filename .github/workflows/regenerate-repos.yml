@@ -14,6 +14,11 @@ on:
         description: 'Space-separated repos to regenerate, e.g. eckit atlas. Empty: every repo in .github/rolled-out-repos.toml.'
         required: false
         default: ''
+      advance-pin:
+        description: "Pin ci-infrastructure's actions to this run's commit. Unticked, and in the nightly run, each repo keeps its pin, and a repo whose generated content would change fails."
+        type: boolean
+        required: false
+        default: true
 
 permissions: {}
 
@@ -103,6 +108,7 @@ jobs:
       contents: read
     outputs:
       targets: ${{ steps.generate.outputs.targets }}
+      advance: ${{ steps.generate.outputs.advance }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -121,14 +127,19 @@ jobs:
           TARGETS: ${{ needs.fetch.outputs.targets }}
           TREES: ${{ runner.temp }}/trees
           OUT: ${{ runner.temp }}/generated
+          ADVANCE: ${{ github.event_name == 'workflow_dispatch' && inputs.advance-pin }}
         run: |
           set -uo pipefail
           names=$("$CI_INFRASTRUCTURE_PYTHON" -I -c \
             'from ci_infrastructure.generate_downstream_ci import GENERATED_WORKFLOWS as g; print(*g)')
+          # Kept pins: a content change needs actions newer than the pin, so it fails instead of being written.
+          mode=(--action-ref "$GITHUB_SHA")
+          [ "$ADVANCE" = true ] || mode+=(--check --fail-on-drift)
+          echo "advance=$ADVANCE" >> "$GITHUB_OUTPUT"
           ok=() failed=()
           for repo in $(jq -r '.[].repo' <<< "$TARGETS"); do
             echo "::group::$repo"
-            if (cd "$TREES/$repo" && "$CI_INFRASTRUCTURE_PYTHON" -I -m ci_infrastructure.generate_downstream_ci --sibling-root "$TREES"); then
+            if (cd "$TREES/$repo" && "$CI_INFRASTRUCTURE_PYTHON" -I -m ci_infrastructure.generate_downstream_ci --sibling-root "$TREES" "${mode[@]}"); then
               mkdir -p "$OUT/$repo"
               for name in $names; do
                 [ ! -f "$TREES/$repo/.github/workflows/$name" ] || cp "$TREES/$repo/.github/workflows/$name" "$OUT/$repo/"
@@ -152,14 +163,20 @@ jobs:
         shell: bash
         env:
           FAILED: ${{ steps.generate.outputs.failed }}
+          ADVANCE: ${{ steps.generate.outputs.advance }}
         run: |
-          echo "::error title=Regenerate workflows::The generator failed for: $FAILED"
+          if [ "$ADVANCE" = true ]; then
+            echo "::error title=Regenerate workflows::The generator failed for: $FAILED"
+          else
+            echo "::error title=Regenerate workflows::The generated content changes, or the generator failed, for: $FAILED. The pins are kept here, so regenerate by hand with advance-pin."
+          fi
           exit 1
 
   write:
     name: write (${{ matrix.target.repo }})
     needs: generate
-    if: ${{ !cancelled() && needs.generate.outputs.targets != '' && needs.generate.outputs.targets != '[]' }}
+    # With kept pins there is nothing to write: a change fails above.
+    if: ${{ !cancelled() && needs.generate.outputs.advance == 'true' && needs.generate.outputs.targets != '' && needs.generate.outputs.targets != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: regenerate-workflows

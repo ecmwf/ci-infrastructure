@@ -46,42 +46,11 @@ runs:
         OWNER: ${{ github.repository_owner }}
         REPOSITORIES: ${{ inputs.repositories }}
         PERMISSIONS: ${{ inputs.permissions }}
+      # ARC's Kubernetes mode mounts the action tree elsewhere; re-anchor on the work root.
       run: |
-        set -euo pipefail -f
-        fail() { echo "::error title=mint-token::$*"; exit 1; }
-
-        names=(actions administration checks contents issues pull-requests)
-        levels=("" "" "" "" "" "")
-        for pair in $(tr ',' ' ' <<< "$PERMISSIONS"); do
-          name="${pair%%:*}" level="${pair#*:}"
-          [[ "$level" == read || "$level" == write ]] || fail "'$pair' is not name:read or name:write"
-          known=false
-          for i in "${!names[@]}"; do
-            if [ "${names[$i]}" = "$name" ]; then levels[i]="$level"; known=true; fi
-          done
-          [ "$known" = true ] || fail "'$name' is not one of: ${names[*]}"
-        done
-        # No permission-* at all would give the token every permission of the App.
-        [ -n "$(printf '%s' "${levels[@]}")" ] || fail "permissions is empty"
-
-        repos=()
-        # Empty `repositories` with `owner` mints on the whole installation.
-        if [ "${REPOSITORIES//[[:space:]]/}" != "*" ]; then
-          for repo in $(tr ',' ' ' <<< "$REPOSITORIES"); do
-            case "$repo" in
-              "$OWNER"/*) repo="${repo#"$OWNER"/}" ;;
-              */*) fail "'$repo' is not a repository of $OWNER" ;;
-            esac
-            [[ "$repo" =~ ^[A-Za-z0-9_.-]+$ ]] || fail "'$repo' is not a repository name"
-            repos+=("$repo")
-          done
-          [ "${#repos[@]}" -gt 0 ] || fail "repositories is empty"
-        fi
-
-        {
-          for i in "${!names[@]}"; do echo "${names[$i]}=${levels[$i]}"; done
-          echo "repositories=$(IFS=,; echo "${repos[*]-}")"
-        } >> "$GITHUB_OUTPUT"
+        d="$GITHUB_ACTION_PATH/../mint-token"
+        [ -f "$d/check.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../mint-token"
+        bash "$d/check.sh"
 
     - id: mint
       uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3

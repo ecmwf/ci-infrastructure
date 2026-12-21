@@ -21,13 +21,37 @@ inputs:
 runs:
   using: composite
   steps:
+    # inline: mint-token
+    #   id: token
+    #   with:
+    #     client-id: ${{ inputs.client-id }}
+    #     private-key: ${{ inputs.app-private-key }}
+    #     repositories: ${{ github.event.repository.name }}
+    #     permissions: actions:write
+    - id: token--check
+      shell: bash
+      env:
+        OWNER: ${{ github.repository_owner }}
+        REPOSITORIES: ${{ github.event.repository.name }}
+        PERMISSIONS: actions:write
+      run: |
+        d="$GITHUB_ACTION_PATH/../mint-token"
+        [ -f "$d/check.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../mint-token"
+        bash "$d/check.sh"
     - id: token
-      uses: ecmwf/ci-infrastructure/actions/mint-token@main
+      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
       with:
         client-id: ${{ inputs.client-id }}
         private-key: ${{ inputs.app-private-key }}
-        repositories: ${{ github.event.repository.name }}
-        permissions: actions:write
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ steps.token--check.outputs.repositories }}
+        permission-actions: ${{ steps.token--check.outputs.actions }}
+        permission-administration: ${{ steps.token--check.outputs.administration }}
+        permission-checks: ${{ steps.token--check.outputs.checks }}
+        permission-contents: ${{ steps.token--check.outputs.contents }}
+        permission-issues: ${{ steps.token--check.outputs.issues }}
+        permission-pull-requests: ${{ steps.token--check.outputs.pull-requests }}
+    # end inline: mint-token
 
     - shell: bash
       env:

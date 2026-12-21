@@ -155,13 +155,71 @@ runs:
         lfs: ${{ inputs.lfs }}
         allow-unsafe-pr-checkout: ${{ inputs.allow-unsafe-pr-checkout }}
 
-    - id: push
-      uses: ecmwf/ci-infrastructure/actions/push-hpc-tree@main
+    # inline: push-hpc-tree
+    #   id: push
+    #   with:
+    #     site: ${{ inputs.site }}
+    #     local-dir: ${{ github.workspace }}/${{ steps.local.outputs.path }}
+    #     remote-dir: ${{ steps.local.outputs.remote-dir }}
+    #     unpack: ${{ inputs.unpack }}
+    - id: push--_ensure-python-ci-infrastructure--locate
+      shell: bash
+      env:
+        FORCE_REINSTALL_INPUT: ''
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/locate.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/locate.sh"
+    - id: push--_ensure-python-ci-infrastructure--restore
+      if: steps.push--_ensure-python-ci-infrastructure--locate.outputs.cache-key != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
-        site: ${{ inputs.site }}
-        local-dir: ${{ github.workspace }}/${{ steps.local.outputs.path }}
-        remote-dir: ${{ steps.local.outputs.remote-dir }}
-        unpack: ${{ inputs.unpack }}
+        path: ${{ steps.push--_ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps.push--_ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    - id: push--_ensure-python-ci-infrastructure--install
+      shell: bash
+      env:
+        BAKED: ${{ steps.push--_ensure-python-ci-infrastructure--locate.outputs.baked }}
+        FORCE: ${{ steps.push--_ensure-python-ci-infrastructure--locate.outputs.force }}
+        REPO_ROOT: ${{ steps.push--_ensure-python-ci-infrastructure--locate.outputs.repo-root }}
+        PYTHON: ${{ steps.push--_ensure-python-ci-infrastructure--locate.outputs.python }}
+        VENV: ${{ steps.push--_ensure-python-ci-infrastructure--locate.outputs.venv }}
+      run: |
+        d="$GITHUB_ACTION_PATH/../_ensure-python-ci-infrastructure"
+        [ -f "$d/install.sh" ] || d="$(dirname "$RUNNER_WORKSPACE")/_actions/${GITHUB_ACTION_PATH#*/_actions/}/../_ensure-python-ci-infrastructure"
+        bash "$d/install.sh"
+    - id: push--_ensure-python-ci-infrastructure--3
+      if: steps.push--_ensure-python-ci-infrastructure--locate.outputs.cache-key != '' && steps.push--_ensure-python-ci-infrastructure--restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps.push--_ensure-python-ci-infrastructure--locate.outputs.venv }}
+        key: ${{ steps.push--_ensure-python-ci-infrastructure--locate.outputs.cache-key }}
+    - name: Push the tree up to the cluster
+      id: push
+      shell: bash
+      env:
+        SITE: ${{ inputs.site }}
+        LOCAL_DIR: ${{ github.workspace }}/${{ steps.local.outputs.path }}
+        REMOTE_DIR: ${{ steps.local.outputs.remote-dir }}
+        TAR_DIR_INPUT: ''
+        TROIKA_CONFIG: ''
+        TROIKA_USER: ''
+        UNPACK: ${{ inputs.unpack }}
+      run: |
+        set -euo pipefail
+        tar_dir="${TAR_DIR_INPUT:-$RUNNER_TEMP/hpc-tars}"
+        mkdir -p "$tar_dir"
+        args=(
+          --site "$SITE"
+          --local-dir "$LOCAL_DIR"
+          --remote-dir "$REMOTE_DIR"
+          --tar-dir "$tar_dir"
+        )
+        if [ -n "$TROIKA_CONFIG" ]; then args+=(--troika-config "$TROIKA_CONFIG"); fi
+        if [ -n "$TROIKA_USER" ]; then args+=(--troika-user "$TROIKA_USER"); fi
+        if [ "$UNPACK" = false ]; then args+=(--no-unpack); fi
+        "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc push-tree "${args[@]}"
+    # end inline: push-hpc-tree
 
     - if: always() && steps.local.outputs.path != ''
       shell: bash

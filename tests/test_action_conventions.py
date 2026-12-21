@@ -47,8 +47,14 @@ def _executable_text(doc: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
+def _is_bootstrap(step: dict[str, Any]) -> bool:
+    """A step of the bootstrap, inlined (ci_infrastructure.inline_actions) or, in a workflow, used."""
+    # Inlined through another action, its ids carry that action's prefix: push--_ensure-python...--locate.
+    return f"--{BOOTSTRAP}--" in f"--{step.get('id', '')}" or BOOTSTRAP in str(step.get("uses", ""))
+
+
 def _nests_bootstrap(doc: dict[str, Any]) -> bool:
-    return any(BOOTSTRAP in str(step.get("uses", "")) for step in _steps(doc))
+    return any(_is_bootstrap(step) for step in _steps(doc))
 
 
 def _needs_package(doc: dict[str, Any]) -> bool:
@@ -90,17 +96,18 @@ def test_the_bootstrap_is_nested_first_and_only_behind_an_opt_in() -> None:
     for path in _action_files():
         doc = yaml.safe_load(path.read_text())
         steps = _steps(doc)
-        idx = [i for i, s in enumerate(steps) if BOOTSTRAP in str(s.get("uses", ""))]
+        # Its own; one nested in an inlined action is checked in that action.
+        idx = [i for i, s in enumerate(steps) if str(s.get("id", "")).startswith(f"{BOOTSTRAP}--")]
         if not idx:
             continue
-        assert idx == [0], f"{path.parent.name}: bootstrap must be the first step, found at {idx}"
+        assert idx == list(range(len(idx))), f"{path.parent.name}: bootstrap must come first, found at {idx}"
         # An opt-in input may skip it, with every step that uses the package.
         cond = steps[0].get("if")
         assert cond is None or re.fullmatch(r"inputs\.[\w-]+ == 'true'", cond), (
             f"{path.parent.name}: bootstrap may only be conditional on an opt-in input, got {cond!r}"
         )
         if cond is not None:
-            for step in steps[1:]:
+            for step in steps[len(idx) :]:
                 if "CI_INFRASTRUCTURE_PYTHON" in str(step.get("run", "")):
                     assert step.get("if") == cond, f"{path.parent.name}: a step using the package must share if: {cond}"
 
