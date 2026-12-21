@@ -646,30 +646,6 @@ class _DeployTargetTable(_Table):
         return tuple(_check_predicate(x, f"legs[{i}]") for i, x in enumerate(v))
 
 
-class AtosDeployTable(_DeployTargetTable):
-    """`[deploy.atos]`: legs whose tested artifacts `deploy-atos.yml` copies to the cluster."""
-
-    kind: str = Field(default="build-hpc", description="The `hpc-atos` kind whose legs are deployed.")
-    remote_dir: str = Field(
-        default="$SCRATCH/ci-deploy",
-        alias="remote-dir",
-        description="Base directory on the cluster, expanded there; a deployment goes to "
-        "`<remote-dir>/<repo>/<run-id>/<leg>`.",
-    )
-    site: str | None = Field(default=None, description="Troika site to push to; by default the leg's `site`.")
-    container: str = Field(
-        default="eccr.ecmwf.int/private-ci-images-atos-deployer/ubuntu24.04-hpc-runner:latest",
-        description="Image of the deploy job; its ssh config names the HPC user.",
-    )
-
-    @field_validator("remote_dir")
-    @classmethod
-    def _remote_dir_nonempty(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("remote-dir must be a non-empty path")
-        return v.strip()
-
-
 class ArtifactDeployTable(_DeployTargetTable):
     """`[deploy.artifact]`: legs whose tested artifacts `deploy-artifact.yml` uploads as one Actions artifact each."""
 
@@ -682,13 +658,12 @@ class ArtifactDeployTable(_DeployTargetTable):
 class DeployTables(_Table):
     """`[deploy]`: one table per target, each generating `deploy-<target>.yml`."""
 
-    atos: AtosDeployTable | None = Field(default=None, description="Copy the trees to the Atos HPC.")
     artifact: ArtifactDeployTable | None = Field(
         default=None, description="Upload the trees as a downloadable Actions artifact."
     )
 
     def targets(self) -> dict[str, _DeployTargetTable]:
-        return {name: t for name, t in (("atos", self.atos), ("artifact", self.artifact)) if t is not None}
+        return {"artifact": self.artifact} if self.artifact is not None else {}
 
 
 class ManifestFile(_Table):
@@ -831,8 +806,6 @@ class ManifestFile(_Table):
                 raise ValueError(
                     f"[deploy.{target}].kind = {d.kind!r} names no [matrix.<kind>]; kinds are {sorted(self.matrix)}"
                 )
-            if target == "atos" and body.execution != EXECUTION_HPC_ATOS:
-                raise ValueError(f'[deploy.atos].kind = {d.kind!r} must be an execution = "{EXECUTION_HPC_ATOS}" kind')
             legs = self.legs(d.kind)
             for i, selector in enumerate(d.legs):
                 hits = [leg for leg in legs if leg_matches(leg, selector)]

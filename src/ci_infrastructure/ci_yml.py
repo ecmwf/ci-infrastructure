@@ -312,8 +312,6 @@ def render_ci_workflow(m: Manifest, by_repo: Mapping[str, Manifest]) -> str:
         on_hpc = d.kind in hpc_kinds
         if d.kind not in kinds:
             raise SchemaError(f"{m.path}: [deploy.{target}].kind = {d.kind!r} must be a kind of ci.yml")
-        if target == "atos" and not on_hpc:
-            raise SchemaError(f"{m.path}: [deploy.atos].kind = {d.kind!r} must be an HPC kind of ci.yml")
         job_id = deploy_dry_run(target)
         (hpc_dry_runs if on_hpc else runner_dry_runs).append(job_id)
         jobs[job_id] = {

@@ -93,7 +93,7 @@ def _record_entry(d: Mapping[str, Any]) -> dict[str, str]:
 def plan_legs(
     matrices: Mapping[str, Any], config: Mapping[str, Any], *, repo: str, run_id: str, head_sha: str
 ) -> list[dict[str, Any]]:
-    target = config.get("target", "atos")
+    target = config["target"]
     kind = config["kind"]
     legs = (matrices.get(kind) or {}).get("include")
     if not legs:
@@ -127,15 +127,8 @@ def plan_legs(
                 "container": container,
                 "artifacts": [_record_entry(d) for d in deps],
             },
+            "artifact": f"deploy-{repo.split('/')[-1]}-{run_id}-{leg_slug}",
         }
-        if target == "atos":
-            site = config.get("site") or leg.get("site")
-            if not site:
-                raise CIError(f"leg {resolved['job-name']!r} names no site; set [deploy.atos].site")
-            entry["site"] = site
-            entry["remote-dir"] = f"{config['remote-dir'].rstrip('/')}/{repo.split('/')[-1]}/{run_id}/{leg_slug}"
-        else:
-            entry["artifact"] = f"deploy-{repo.split('/')[-1]}-{run_id}-{leg_slug}"
         planned.append(entry)
     return planned
 
@@ -148,12 +141,7 @@ def missing_artifacts(planned: Sequence[Mapping[str, Any]]) -> list[str]:
 def summary(planned: Sequence[Mapping[str, Any]], *, dry_run: bool) -> str:
     lines = ["## Deploy plan" + (" (dry run)" if dry_run else ""), ""]
     for leg in planned:
-        where = (
-            f"Site `{leg['site']}`, directory `{leg['remote-dir']}`"
-            if "site" in leg
-            else f"Artifact `{leg['artifact']}`"
-        )
-        lines += [f"### {leg['job-name']}", "", where, ""]
+        lines += [f"### {leg['job-name']}", "", f"Artifact `{leg['artifact']}`", ""]
         lines += ["| Package | Repo | Commit | Artifact |", "|---|---|---|---|"]
         lines += [f"| {d['name']} | {d['repo']} | `{d['sha'][:8]}` | `{d['artifact-name']}` |" for d in leg["deps"]]
         lines.append("")

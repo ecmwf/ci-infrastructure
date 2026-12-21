@@ -55,7 +55,6 @@ from .manifest import (
     VISIBILITY_PRIVATE,
     VISIBILITY_PUBLIC,
     ArtifactDeployTable,
-    AtosDeployTable,
     DepTable,
     ManifestFile,
     Visibility,
@@ -74,9 +73,7 @@ LABEL_GATE_WORKFLOW: Final = "pr-label-downstream-ci.yml"
 HPC_LABEL_WORKFLOW: Final = "pr-label-hpc-ci.yml"
 SYNC_BRANCH_WORKFLOW: Final = "pr-sync-branch.yml"
 RETRY_NIGHTLY_WORKFLOW: Final = "retry-nightly.yml"
-DEPLOY_TARGETS: Final = ("atos", "artifact")
-# Renamed to deploy-atos.yml; kept so the regenerator deletes it.
-_RETIRED_DEPLOY_WORKFLOW: Final = "deploy-hpc.yml"
+DEPLOY_TARGETS: Final = ("artifact",)
 
 
 def deploy_workflow(target: str) -> str:
@@ -96,7 +93,6 @@ GENERATED_WORKFLOWS: Final = (
     RETRY_NIGHTLY_WORKFLOW,
     "ci.yml",
     *(deploy_workflow(t) for t in DEPLOY_TARGETS),
-    _RETIRED_DEPLOY_WORKFLOW,
 )
 # Re-runs of a failed scheduled CI run, beyond its first attempt.
 NIGHTLY_RETRIES: Final = 2
@@ -266,10 +262,6 @@ class DeployRef:
     legs: tuple[Mapping[str, tuple[str, ...]], ...]
     # What the kind publishes: deployed beside its deps.
     packages: tuple[str, ...]
-    # atos only.
-    remote_dir: str = ""
-    site: str | None = None
-    container: str = ""
     # artifact only.
     retention_days: int = 0
 
@@ -281,8 +273,6 @@ class DeployRef:
             "legs": [{k: list(v) for k, v in sel.items()} for sel in self.legs],
             "packages": list(self.packages),
         }
-        if self.target == "atos":
-            config |= {"remote-dir": self.remote_dir, "site": self.site}
         return json.dumps(config, separators=(",", ":"))
 
 
@@ -417,9 +407,7 @@ def _deploy_refs(raw: ManifestFile, matrices: Mapping[str, MatrixKind]) -> dict[
     out = {}
     for target, d in raw.deploy.targets().items():
         extra: dict[str, Any] = {}
-        if isinstance(d, AtosDeployTable):
-            extra = {"remote_dir": d.remote_dir, "site": d.site, "container": d.container}
-        elif isinstance(d, ArtifactDeployTable):
+        if isinstance(d, ArtifactDeployTable):
             extra = {"retention_days": d.retention_days}
         out[target] = DeployRef(target=target, kind=d.kind, legs=d.legs, packages=matrices[d.kind].packages, **extra)
     return out
@@ -2336,7 +2324,6 @@ def _render_one_repo(
 
     for target in DEPLOY_TARGETS:
         rendered.append((deploy_workflow(target), render_deploy_workflow(m, by_repo, target)))
-    rendered.append((_RETIRED_DEPLOY_WORKFLOW, None))
     for basename, content in rendered:
         path = wf_dir / basename
         existed = path.exists()

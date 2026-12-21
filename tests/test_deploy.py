@@ -49,7 +49,7 @@ cxx-compiler = "g++-8"
 platform = "hpc-atos-intel"
 cxx-compiler = "icpx-2025.3.1"
 """
-_DEPLOY = '\n[deploy.atos]\nlegs = [{cxx-compiler = "icpx-2025.3.1"}]\n'
+_ON_HPC = '\n[deploy.artifact]\nkind = "build-hpc"\nlegs = [{cxx-compiler = "icpx-2025.3.1"}]\n'
 _ARTIFACT = '\n[deploy.artifact]\nlegs = [{cxx-compiler = "g++"}]\n'
 
 
@@ -59,29 +59,19 @@ def _manifest(text: str) -> Any:
     return validate(tomllib.loads(text))
 
 
-def test_deploy_table_defaults() -> None:
-    d = _manifest(_HPC + _DEPLOY).deploy.atos
-    assert d.kind == "build-hpc"
-    assert d.legs == ({"cxx-compiler": ("icpx-2025.3.1",)},)
-    assert d.remote_dir == "$SCRATCH/ci-deploy"
-    assert d.site is None
-    assert d.container.endswith("private-ci-images-atos-deployer/ubuntu24.04-hpc-runner:latest")
-
-
 @pytest.mark.parametrize(
     ("deploy", "match"),
     [
-        ('legs = [{cxx-compiler = "icpx-2025.3.1"}]\nwhere = "x"', "where"),
+        ('legs = [{cxx-compiler = "g++"}]\nwhere = "x"', "where"),
         ("legs = []", "non-empty list"),
         ('legs = [{cxx-compiler = "nvc++"}]', r"matches 0 legs"),
-        ('legs = [{runs-on = "hpc"}]', r"matches 2 legs"),
-        ('kind = "build"\nlegs = [{cxx-compiler = "g++"}]', "hpc-atos"),
+        ('kind = "build-hpc"\nlegs = [{runs-on = "hpc"}]', r"matches 2 legs"),
         ('kind = "nope"\nlegs = [{cxx-compiler = "g++"}]', "names no"),
     ],
 )
 def test_deploy_table_is_checked(deploy: str, match: str) -> None:
     with pytest.raises(ManifestSchemaError, match=match):
-        _manifest(_HPC + "\n[deploy.atos]\n" + deploy + "\n")
+        _manifest(_HPC + "\n[deploy.artifact]\n" + deploy + "\n")
 
 
 def test_artifact_table_takes_any_kind_and_defaults() -> None:
@@ -105,8 +95,9 @@ def test_deploy_targets_are_checked(deploy: str, match: str) -> None:
 
 def test_a_selector_may_list_values_and_several_fields() -> None:
     d = _manifest(
-        _HPC + '\n[deploy.atos]\nlegs = [{cxx-compiler = ["g++-8", "x"], platform = "hpc-atos-gnu"}]\n'
-    ).deploy.atos
+        _HPC + '\n[deploy.artifact]\nkind = "build-hpc"\n'
+        'legs = [{cxx-compiler = ["g++-8", "x"], platform = "hpc-atos-gnu"}]\n'
+    ).deploy.artifact
     assert d.legs == ({"cxx-compiler": ("g++-8", "x"), "platform": ("hpc-atos-gnu",)},)
 
 
@@ -156,11 +147,9 @@ def _matrices() -> dict[str, Any]:
 
 
 _CONFIG: dict[str, Any] = {
-    "target": "atos",
+    "target": "artifact",
     "kind": "build-hpc",
     "legs": [{"cxx-compiler": ["icpx-2025.3.1"]}],
-    "remote-dir": "$SCRATCH/ci-deploy/",
-    "site": None,
     "packages": ["a"],
 }
 
@@ -169,8 +158,8 @@ def test_the_plan_lists_the_selected_legs_deps_and_own_artifact() -> None:
     [leg] = deploy.plan_legs(_matrices(), _CONFIG, repo="org/a", run_id="42", head_sha="2" * 40)
     assert leg["job-name"] == "hpc-atos-intel, icpx-2025.3.1"
     assert leg["slug"] == "hpc-atos-intel-icpx-2025.3.1"
-    assert leg["site"] == "hpc-batch"
-    assert leg["remote-dir"] == "$SCRATCH/ci-deploy/a/42/hpc-atos-intel-icpx-2025.3.1"
+    assert leg["artifact"] == "deploy-a-42-hpc-atos-intel-icpx-2025.3.1"
+    assert "Artifact `deploy-a-42-hpc-atos-intel-icpx-2025.3.1`" in deploy.summary([leg], dry_run=True)
     assert [d["artifact-name"] for d in leg["deps"]] == ["eckit-art", "a-icpx-2025.3.1"]
     assert all(d["cached"] for d in leg["deps"])
     assert leg["record"]["head-sha"] == "2" * 40
@@ -207,19 +196,10 @@ def test_deploy_json_records_how_to_build_the_closure_again() -> None:
     assert own["compiler"] == "icpx-2025.3.1"
 
 
-def test_the_artifact_target_names_an_artifact_instead_of_a_directory() -> None:
-    config = {"target": "artifact", "kind": "build-hpc", "legs": [{"cxx-compiler": ["g++-8"]}], "packages": ["a"]}
-    [leg] = deploy.plan_legs(_matrices(), config, repo="org/a", run_id="42", head_sha="x")
-    assert leg["artifact"] == "deploy-a-42-hpc-atos-gnu-g--8"
-    assert "site" not in leg and "remote-dir" not in leg
-    assert "Artifact `deploy-a-42-hpc-atos-gnu-g--8`" in deploy.summary([leg], dry_run=True)
-
-
 def test_a_kind_that_publishes_nothing_deploys_its_deps_only() -> None:
-    config = {**_CONFIG, "packages": [], "site": "ac-batch"}
+    config = {**_CONFIG, "packages": []}
     [leg] = deploy.plan_legs(_matrices(), config, repo="org/a", run_id="1", head_sha="x")
     assert [d["name"] for d in leg["deps"]] == ["eckit"]
-    assert leg["site"] == "ac-batch"
 
 
 def test_an_unresolved_leg_stops_the_plan() -> None:
@@ -266,17 +246,17 @@ def _repo(tmp_path: Path, text: str) -> dict[str, Any]:
 
 
 def test_ci_yml_plans_the_deployment_after_the_hpc_legs(tmp_path: Path) -> None:
-    by_repo = _repo(tmp_path, _HPC + _DEPLOY)
+    by_repo = _repo(tmp_path, _HPC + _ON_HPC)
     jobs = yaml.safe_load(render_ci_workflow(by_repo["org/a"], by_repo))["jobs"]
-    dry = jobs["deploy-dry-run-atos"]
+    dry = jobs["deploy-dry-run-artifact"]
     assert dry["needs"] == ["ci-approval", "resolve", "hpc-gate", "build-hpc"]
     assert "checkout" not in json.dumps(dry["steps"])
     [step] = dry["steps"]
     assert step["uses"] == "ecmwf/ci-infrastructure/actions/deploy-plan@main"
     assert json.loads(step["with"]["config"])["packages"] == ["a"]
     assert step["with"]["dry-run"] == "true"
-    assert "deploy-dry-run-atos" in jobs["collect-result-hpc"]["needs"]
-    assert "deploy-dry-run-atos" not in jobs["ci-result"]["needs"]
+    assert "deploy-dry-run-artifact" in jobs["collect-result-hpc"]["needs"]
+    assert "deploy-dry-run-artifact" not in jobs["ci-result"]["needs"]
 
 
 def test_the_artifact_dry_run_counts_towards_ci_result(tmp_path: Path) -> None:
@@ -297,29 +277,15 @@ def test_without_deploy_there_is_no_dry_run_and_no_deploy_workflow(tmp_path: Pat
     assert render_deploy_workflow(by_repo["org/a"], by_repo, target) is None
 
 
-def test_the_deploy_workflow_is_dispatched_and_pushes_as_the_deployer(tmp_path: Path) -> None:
-    by_repo = _repo(tmp_path, _HPC + _DEPLOY)
-    text = render_deploy_workflow(by_repo["org/a"], by_repo, "atos")
-    assert text is not None
-    doc = yaml.safe_load(text)
-    assert list(doc[True]) == ["workflow_dispatch"]
-    plan, job = doc["jobs"]["plan"], doc["jobs"]["deploy"]
-    resolve = next(s for s in plan["steps"] if s.get("id") == "r")
-    assert resolve["with"]["pin"] == "${{ steps.pins.outputs.pins }}"
-    assert resolve["with"]["matrix"] == "build-hpc"
-    assert job["environment"] == "hpc-deploy"
-    assert job["runs-on"] == "hpc"
-    assert job["container"]["credentials"]["username"] == "${{ secrets.ECCR_PULL_ATOS_DEPLOYER_NAME }}"
-    uses = [s.get("uses", "") for s in job["steps"]]
-    assert any(u.endswith("/push-hpc-tree@main") for u in uses)
-    assert not any("remove-hpc-tree" in u for u in uses)
-
-
 def test_the_artifact_workflow_uploads_the_trees(tmp_path: Path) -> None:
     by_repo = _repo(tmp_path, _HPC + _ARTIFACT)
     text = render_deploy_workflow(by_repo["org/a"], by_repo, "artifact")
     assert text is not None
     doc = yaml.safe_load(text)
+    assert list(doc[True]) == ["workflow_dispatch"]
+    resolve = next(s for s in doc["jobs"]["plan"]["steps"] if s.get("id") == "r")
+    assert resolve["with"]["pin"] == "${{ steps.pins.outputs.pins }}"
+    assert resolve["with"]["matrix"] == "build"
     job = doc["jobs"]["deploy"]
     assert job["environment"] == "deploy-artifact"
     assert job["runs-on"] == "ubuntu-latest"
@@ -328,13 +294,10 @@ def test_the_artifact_workflow_uploads_the_trees(tmp_path: Path) -> None:
     assert upload["with"]["name"] == "${{ matrix.artifact }}"
     assert upload["with"]["retention-days"] == 7
     assert doc["concurrency"]["group"] == "deploy-artifact"
-    assert render_deploy_workflow(by_repo["org/a"], by_repo, "atos") is None
 
 
 def test_the_deploy_workflows_are_generated_files() -> None:
     assert {deploy_workflow(t) for t in DEPLOY_TARGETS} <= set(GENERATED_WORKFLOWS)
-    # The old name stays listed, so the regenerator deletes it.
-    assert "deploy-hpc.yml" in GENERATED_WORKFLOWS
 
 
 def test_check_run_of_a_tag_wants_its_commit_on_any_branch() -> None:

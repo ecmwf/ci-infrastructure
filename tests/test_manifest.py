@@ -12,7 +12,6 @@ from pydantic import BaseModel, ValidationError
 from ci_infrastructure._github_api import ManifestSchemaError
 from ci_infrastructure.manifest import (
     ArtifactDeployTable,
-    AtosDeployTable,
     DeployTables,
     DepTable,
     DownstreamTable,
@@ -37,7 +36,6 @@ _DEP: dict[str, Any] = {"repo": "o/b", "package": "b", "ref": "main", "compiler-
         MatrixKindTable,
         GeneratedTable,
         DownstreamTable,
-        AtosDeployTable,
         ArtifactDeployTable,
         DeployTables,
     ],
