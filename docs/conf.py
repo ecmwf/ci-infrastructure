@@ -118,6 +118,11 @@ ghactions_groups = [
     ("Tokens", "Mint short-lived tokens; no workflow calls create-github-app-token itself.", ["mint-token"]),
     ("Logging", "Say what a job runs in and what it built against.", ["announce-image", "print-dep-table"]),
     (
+        "Python package",
+        "For a workflow that calls the Python side itself; the actions set it up on their own.",
+        ["setup-ci-infrastructure"],
+    ),
+    (
         "Internals",
         "Nested by the actions that need it.",
         ["_ensure-python-ci-infrastructure"],

@@ -73,7 +73,7 @@ The private images are needed to connect to the HPC and require credentials.
 Accessing the HPC requires an HPC image **and** the HPC runner group (see above).
 
 The official images have ``ci-infrastructure`` baked in.
-:action:`_ensure-python-ci-infrastructure` then reuses it and installs nothing.
+:action:`setup-ci-infrastructure`, which every action that needs the package runs, then reuses it and installs nothing.
 Right after a merge to ``main`` the baked copy is stale until the images are republished.
 The action then warns and installs from the checkout.
 

@@ -17,6 +17,8 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ACTIONS_DIR = REPO_ROOT / "actions"
 BOOTSTRAP = "_ensure-python-ci-infrastructure"
+# What BOOTSTRAP forwards to, and a workflow calls.
+SETUP = "setup-ci-infrastructure"
 
 # Run with a bare python3 from the checkout; must not bootstrap.
 STDLIB_ONLY = {"check-pr-declaration", "pick-ref"}
@@ -60,7 +62,7 @@ def _needs_package(doc: dict[str, Any]) -> bool:
 @pytest.mark.parametrize("path", _action_files(), ids=lambda p: p.parent.name)
 def test_action_bootstraps_exactly_when_it_needs_the_package(path: Path) -> None:
     name = path.parent.name
-    if name == BOOTSTRAP:
+    if name in {BOOTSTRAP, SETUP}:
         pytest.skip("the bootstrap does not nest itself")
 
     doc = yaml.safe_load(path.read_text())
@@ -84,6 +86,19 @@ def test_action_bootstraps_exactly_when_it_needs_the_package(path: Path) -> None
         pytest.fail(
             f"{name} nests {BOOTSTRAP} but runs nothing from the package, so every caller pays for a venv it never uses"
         )
+
+
+def test_the_bootstrap_forwards_every_input_and_output_of_setup() -> None:
+    bootstrap, setup = (yaml.safe_load((ACTIONS_DIR / a / "action.yml").read_text()) for a in (BOOTSTRAP, SETUP))
+    [step] = _steps(bootstrap)
+    assert step["uses"] == f"ecmwf/ci-infrastructure/actions/{SETUP}@main"
+    assert step["with"] == {name: f"${{{{ inputs.{name} }}}}" for name in setup["inputs"]}
+    assert {n: i.get("default") for n, i in bootstrap["inputs"].items()} == {
+        n: i.get("default") for n, i in setup["inputs"].items()
+    }
+    assert {n: o["value"] for n, o in bootstrap["outputs"].items()} == {
+        n: f"${{{{ steps.{step['id']}.outputs.{n} }}}}" for n in setup["outputs"]
+    }
 
 
 def test_the_bootstrap_is_nested_first_and_only_behind_an_opt_in() -> None:
