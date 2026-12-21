@@ -11,7 +11,13 @@ sites:
     connection: ssh
     host: hpc-batch
     # A silently dropped connection otherwise hangs ssh/scp until the job timeout.
-    ssh_options: ["-oServerAliveInterval=30", "-oServerAliveCountMax=4"]
+    # A new connection takes over 10 s, so all of a job's ssh and scp calls share one.
+    ssh_options:
+      - "-oServerAliveInterval=30"
+      - "-oServerAliveCountMax=4"
+      - "-oControlMaster=auto"
+      - "-oControlPath=/tmp/ci-ssh-%C"
+      - "-oControlPersist=60"
     ssh_connect_timeout: 20
     copy_script: true
     at_startup: ["check_connection"]
