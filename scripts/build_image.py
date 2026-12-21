@@ -60,6 +60,7 @@ EXTRA_TAG_PATHS: Final = (
     "LICENSE",
     f"{IMAGES_DIR}/announce-image.sh",
     f"{IMAGES_DIR}/distrust-emudhra.sh",
+    f"{IMAGES_DIR}/ssh",
 )
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]

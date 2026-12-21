@@ -72,11 +72,13 @@ def select(raw: dict[str, Any], kinds: str) -> dict[str, Any]:
     "--matrix-json",
     "matrix_json",
     required=True,
-    help='A resolve-deps matrix, {"include": [...]}, or its json output, keyed by kind',
+    help='A resolve-deps matrix, {"include": [...]}, or its json output, keyed by kind; - reads stdin',
 )
 @click.option("--kinds", default="", help="With the json output: the kinds to wait for, comma-separated; default all")
 def main(matrix_json: str, kinds: str) -> None:
-    deps = pending(select(json.loads(matrix_json or "{}"), kinds))
+    if matrix_json == "-":
+        matrix_json = sys.stdin.read()
+    deps = pending(select(json.loads(matrix_json.strip() or "{}"), kinds))
     if not deps:
         print("wait_for_deps: every dep was cached at resolve time; nothing to wait for.")
         return

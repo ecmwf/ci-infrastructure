@@ -103,8 +103,8 @@ def test_a_level_label_or_the_opt_out_decides(tmp_path: Path, label: str, decisi
 
 @pytest.mark.parametrize(
     "labels",
-    [[LABEL], [f"{LABEL}:all", f"{LABEL}:1"], [f"{LABEL}:0"], [f"{LABEL}:abc"]],
-    ids=["bare", "two", "zero", "word"],
+    [[LABEL], [f"{LABEL}:all", f"{LABEL}:1"], [f"{LABEL}:0"], [f"{LABEL}:abc"], [f"{LABEL}:1", OPT_OUT]],
+    ids=["bare", "two", "zero", "word", "level-and-opt-out"],
 )
 def test_anything_but_exactly_one_level_fails(tmp_path: Path, labels: list[str]) -> None:
     r = _run(tmp_path, _payload(labels=labels))
@@ -119,7 +119,7 @@ def test_without_levels_the_bare_label_runs(tmp_path: Path) -> None:
     assert r.posted("state") == "pending"
     assert r.posted("description") == f"Add '{LABEL}' or '{OPT_OUT}' to merge"
     r = _run(tmp_path, _payload(labels=[f"{LABEL}:all"]), LEVELS_INPUT="false")
-    assert (r.decision, r.posted("description")) == ("conflict", f"Set exactly one of '{LABEL}'")
+    assert (r.decision, r.posted("description")) == ("conflict", f"Set exactly one of '{LABEL}' or '{OPT_OUT}'")
 
 
 def test_an_exempt_author_needs_no_decision(tmp_path: Path) -> None:

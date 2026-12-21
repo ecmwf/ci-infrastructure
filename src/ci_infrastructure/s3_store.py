@@ -32,7 +32,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Any, BinaryIO, Final, Protocol
 
 import boto3
 import click
@@ -43,12 +43,11 @@ from ._errors import CIError
 
 class _S3Client(Protocol):
     def head_object(self, *, Bucket: str, Key: str) -> Any: ...
-    def upload_file(self, Filename: str, Bucket: str, Key: str) -> None: ...
     def download_file(self, Bucket: str, Key: str, Filename: str) -> None: ...
     def get_object(self, *, Bucket: str, Key: str) -> Any: ...
-    def put_object(self, *, Bucket: str, Key: str, Body: bytes) -> Any: ...
+    def put_object(self, *, Bucket: str, Key: str, Body: bytes | BinaryIO, IfNoneMatch: str = ...) -> Any: ...
     def list_objects_v2(self, *, Bucket: str, Prefix: str, ContinuationToken: str = ...) -> Any: ...
-    def delete_object(self, *, Bucket: str, Key: str) -> Any: ...
+    def delete_objects(self, *, Bucket: str, Delete: Any) -> Any: ...
     def get_bucket_versioning(self, *, Bucket: str) -> Any: ...
 
 
@@ -144,9 +143,25 @@ def object_exists(name: str, client: _S3Client | None = None) -> bool:
     return True
 
 
-def upload(name: str, tar_path: str | Path, client: _S3Client | None = None) -> None:
+_LOST_WRITE_RACE: Final = ("PreconditionFailed", "412", "ConditionalRequestConflict", "409")
+
+
+def upload(name: str, tar_path: str | Path, client: _S3Client | None = None) -> bool:
+    """False if the artifact was already stored, which is then kept.
+
+    Runs that build the same artifact at once each upload it. Overwriting would change
+    the object under a consumer mid-download, whose ranged GETs then fail on the new ETag.
+    ``upload_file`` cannot send ``If-None-Match``, so this is a single PUT (up to 5 GB).
+    """
     s3 = _client(client)
-    s3.upload_file(str(tar_path), _bucket(), artifact_key(name))
+    with Path(tar_path).open("rb") as body:
+        try:
+            s3.put_object(Bucket=_bucket(), Key=artifact_key(name), Body=body, IfNoneMatch="*")
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code", "") in _LOST_WRITE_RACE:
+                return False
+            raise
+    return True
 
 
 def download(name: str, dest_tar: str | Path, client: _S3Client | None = None) -> bool:
@@ -338,9 +353,19 @@ def gc(
     print(f"{verb} {len(plan)} oldest-written objects ({_gb(sum(o.size for o in plan))}):")
     for obj in plan:
         print(f"- {obj.key} (written {obj.last_modified:%Y-%m-%d}, {_gb(obj.size)})")
-        if not dryrun:
-            s3.delete_object(Bucket=_bucket(), Key=obj.key)
+    if not dryrun:
+        _delete(s3, [obj.key for obj in plan])
     return plan
+
+
+def _delete(s3: _S3Client, keys: Sequence[str]) -> None:
+    """In batches of 1000, the most S3 takes: one request per object took over 6 hours for the sccache bucket."""
+    errors: list[Any] = []
+    for i in range(0, len(keys), 1000):
+        batch = {"Objects": [{"Key": key} for key in keys[i : i + 1000]], "Quiet": True}
+        errors += s3.delete_objects(Bucket=_bucket(), Delete=batch).get("Errors", [])
+    if errors:
+        raise CIError(f"{len(errors)} of {len(keys)} deletes failed, the first: {errors[0]}")
 
 
 @click.group(help="Publish/download/check artifacts in the S3 artifact store.")
@@ -352,8 +377,11 @@ def main() -> None:
 @click.option("--name", required=True, help="Artifact name (without the .tar.gz suffix)")
 @click.option("--file", "file", required=True, help="Path to the local tar.gz to upload")
 def _upload(name: str, file: str) -> None:
-    upload(name, file)
-    print(f"Uploaded {file} to s3://{_bucket()}/{artifact_key(name)}")
+    loc = f"s3://{_bucket()}/{artifact_key(name)}"
+    if upload(name, file):
+        print(f"Uploaded {file} to {loc}")
+    else:
+        print(f"{loc} was already stored by another run; kept it")
 
 
 @main.command("download", help="Download the named artifact to a local path.")

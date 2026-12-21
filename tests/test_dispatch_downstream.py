@@ -74,6 +74,15 @@ def test_anything_else_dispatches_nothing(tmp_path: Path, action: str, label: st
     assert "nothing to dispatch" in log
 
 
+@pytest.mark.parametrize(
+    "others", [["downstream-ci-not-needed"], ["run-downstream-ci:all"]], ids=["opt-out", "second-level"]
+)
+def test_a_contradicting_level_label_dispatches_nothing(tmp_path: Path, others: list[str]) -> None:
+    code, calls, log = _dispatch(tmp_path, "labeled", "run-downstream-ci:1", labels=[*others, "run-downstream-ci:1"])
+    assert (code, calls) == (0, [])
+    assert "contradicts" in log
+
+
 @pytest.mark.parametrize("label", ["downstream-ci-not-needed", "run-downstream-ci:1"])
 def test_removing_the_last_decision_dispatches_the_default_level(tmp_path: Path, label: str) -> None:
     code, calls, _ = _dispatch(tmp_path, "unlabeled", label, labels=["documentation"], default="all")

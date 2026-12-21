@@ -168,7 +168,8 @@ runs:
           if [ -x "$python" ] && "$python" -c "import ci_infrastructure.hpc.orchestrate" >/dev/null 2>&1; then
             echo "_ensure-python-ci-infrastructure: reusing existing venv at $venv (no pip install needed)"
           else
-            if [ -x "$python" ]; then
+            # -e, not -x: on persistent runners a container job's uv-managed CPython is gone, bin/python dangles.
+            if [ -e "$venv" ]; then
               echo "_ensure-python-ci-infrastructure: existing venv at $venv is incomplete (import check failed) — rebuilding from scratch."
               rm -rf "$venv"
             fi

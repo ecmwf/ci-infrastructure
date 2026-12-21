@@ -170,6 +170,18 @@ expect_rust() {
   echo "rust: $(rustc --version), $(cargo --version)"
 }
 
+# Each named compiler brings its own tools: clang-tidy matching the clang, gcovr for gcc's gcov.
+expect_analysis() {
+  local clang="$1" gcc="$2" tool tools="cppcheck valgrind"
+  [ -n "$clang$gcc" ] || fail "'$variant' names analysis but no compiler"
+  [ -z "$clang" ] || tools="$tools clang-tidy-$clang run-clang-tidy-$clang"
+  [ -z "$gcc" ] || tools="$tools gcovr"
+  for tool in $tools; do
+    command -v "$tool" >/dev/null || fail "$tool is not on PATH"
+  done
+  echo "analysis: $tools"
+}
+
 variant=""
 [ "$mode" = image ] && variant="${DECLARES#*/}"
 declares_gcc=""
@@ -196,11 +208,16 @@ compgen -G "/usr/include/curl/curl.h" >/dev/null || compgen -G "/usr/include/*/c
 compgen -G "/usr/include/openjpeg-2.*/openjpeg.h" >/dev/null \
   || fail "openjpeg.h is missing; every base lists OpenJPEG's development package"
 missing=""
-for tool in git gh curl wget cmake ninja make bison flex jq unzip bzip2 zstd sudo gpg cmp diff ps; do
+for tool in git ssh gh curl wget cmake ninja make bison flex jq unzip bzip2 zstd sudo gpg cmp diff ps; do
   command -v "$tool" >/dev/null || missing="$missing $tool"
 done
 [ -z "$missing" ] || fail "missing from PATH:$missing; every base lists the package providing each"
-echo "uniform: zlib, ncurses, OpenSSL, libuuid, libcurl, and OpenJPEG headers, git, gh, curl, wget, cmake, ninja, make, bison, flex, jq, unzip, bzip2, zstd, sudo, gpg, diffutils, procps"
+echo "uniform: zlib, ncurses, OpenSSL, libuuid, libcurl, and OpenJPEG headers, git, ssh, gh, curl, wget, cmake, ninja, make, bison, flex, jq, unzip, bzip2, zstd, sudo, gpg, diffutils, procps"
+
+if [ "$mode" = image ]; then
+  # Not grep -q: older ssh gets SIGPIPE when grep exits early, and pipefail fails the check.
+  ssh -G github.com 2>/dev/null | grep -x "port 443" >/dev/null || fail "ssh to github.com does not go over port 443; see public-images/ssh"
+fi
 
 if [ "$mode" = image ]; then
   # gfortran-N Depends on gcc-N, so a GNU toolchain can arrive as another package's
@@ -221,13 +238,15 @@ if [ "$mode" = image ]; then
                       gnu_cc="gcc-${token#gcc}" ;;
       gcc)            expect_pair gcc g++ ""
                       gnu_cc=gcc ;;
-      clang[0-9]*)    expect_pair "clang-${token#clang}" "clang++-${token#clang}" "${token#clang}" ;;
+      clang[0-9]*)    expect_pair "clang-${token#clang}" "clang++-${token#clang}" "${token#clang}"
+                      clang_version="${token#clang}" ;;
       gfortran[0-9]*) expect_compiler "gfortran-${token#gfortran}" "${token#gfortran}"
                       expect_openmp "gfortran-${token#gfortran}" f ;;
       gfortran)       expect_compiler gfortran ""
                       expect_openmp gfortran f ;;
       openmpi)        expect_openmpi "${gnu_cc:-}" ;;
       rust[0-9]*)     expect_rust "${token#rust}" "${gnu_cc:-}" ;;
+      analysis)       expect_analysis "${clang_version:-}" "${gnu_cc:-}" ;;
     esac
   done
 fi

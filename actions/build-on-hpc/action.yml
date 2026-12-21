@@ -28,6 +28,13 @@ inputs:
     description: 'Semicolon/colon-separated dependency prefixes from the download-only step'
     required: false
     default: ''
+  env:
+    description: >
+      KEY=VALUE lines exported in the job before the job script runs. A value may
+      name cluster variables like $HPCPERM, expanded on the cluster. Not part of
+      the cache key: an artifact-name that depends on a value must say so.
+    required: false
+    default: ''
   source-dir:
     description: 'Runner-local checkout shipped to the cluster. Defaults to the workspace.'
     required: false
@@ -134,6 +141,7 @@ runs:
         MATRIX_LEG: ${{ inputs.matrix-leg }}
         ARTIFACT_NAME: ${{ inputs.artifact-name }}
         CMAKE_PREFIX_PATH_INPUT: ${{ inputs.cmake-prefix-path }}
+        JOB_ENV: ${{ inputs.env }}
         SOURCE_DIR: ${{ inputs.source-dir }}
         WORK_DIR_INPUT: ${{ inputs.work-dir }}
         REMOTE_WORK_DIR_INPUT: ${{ inputs.remote-work-dir }}
@@ -169,6 +177,7 @@ runs:
         )
         # Through the array, so $(...) in a manifest string stays inert.
         if [ -n "$MATRIX_LEG" ]; then args+=(--matrix-leg "$MATRIX_LEG"); fi
+        if [ -n "$JOB_ENV" ]; then args+=(--env "$JOB_ENV"); fi
         if [ -n "$TROIKA_CONFIG" ]; then args+=(--troika-config "$TROIKA_CONFIG"); fi
         if [ -n "$TROIKA_USER" ]; then args+=(--troika-user "$TROIKA_USER"); fi
         if [ "$PUBLISH" = "false" ]; then args+=(--no-publish); fi

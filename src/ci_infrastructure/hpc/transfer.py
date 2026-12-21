@@ -321,39 +321,48 @@ def push_tree(
     remote_dir: str,
     tar_dir: str,
     tarball_suffix: str = "push",
+    unpack: bool = True,
     dryrun: bool = False,
-) -> None:
-    """An empty ``tarball_suffix`` gives ``<dir>.tar.zst``."""
-    if dryrun:
-        return
+) -> str:
+    """Returns the remote tarball, ``<dir>.<suffix>.tar.zst``; an empty ``tarball_suffix`` gives ``<dir>.tar.zst``.
+
+    Without ``unpack`` only the tarball is sent: unpacking many files on a shared filesystem takes minutes,
+    on a job's node-local disk seconds.
+    """
     name = PurePosixPath(remote_dir).name
     ext = f".{tarball_suffix}.tar.zst" if tarball_suffix else ".tar.zst"
     local_archive = Path(tar_dir) / f"{name}{ext}"
     remote_archive = f"{remote_dir.rstrip('/')}{ext}"
+    if dryrun:
+        return remote_archive
 
     start = time.monotonic()
     Path(tar_dir).mkdir(parents=True, exist_ok=True)
     files, size = _tree_stats(local_dir)
     _zstd_tar(Path(local_dir), local_archive)
     tarred = time.monotonic()
-    _run_remote(conn, ["mkdir", "-p", remote_dir], what=f"Remote mkdir of {remote_dir}")
+    mkdir = remote_dir if unpack else str(PurePosixPath(remote_archive).parent)
+    _run_remote(conn, ["mkdir", "-p", mkdir], what=f"Remote mkdir of {mkdir}")
     conn.sendfile(local_archive, remote_archive)
     sent = time.monotonic()
     compressed = local_archive.stat().st_size
     local_archive.unlink()
-    _run_remote(
-        conn,
-        [
-            "bash",
-            "-c",
-            f"set -o pipefail; zstd -dc {shlex.quote(remote_archive)} | tar -xf - -C {shlex.quote(remote_dir)}",
-        ],
-        what="Remote tree unpack",
-    )
+    if unpack:
+        _run_remote(
+            conn,
+            [
+                "bash",
+                "-c",
+                f"set -o pipefail; zstd -dc {shlex.quote(remote_archive)} | tar -xf - -C {shlex.quote(remote_dir)}",
+            ],
+            what="Remote tree unpack",
+        )
+    unpacked = f"unpack {time.monotonic() - sent:.0f}s" if unpack else "not unpacked"
     print(
         f"ship: {Path(local_dir).name} ({files} files, {_mib(size)}, {_mib(compressed)} compressed): "
-        f"tar {tarred - start:.0f}s, send {sent - tarred:.0f}s, unpack {time.monotonic() - sent:.0f}s"
+        f"tar {tarred - start:.0f}s, send {sent - tarred:.0f}s, {unpacked}"
     )
+    return remote_archive
 
 
 def remove_tree(conn: Connection, *, remote_dir: str, dryrun: bool = False) -> None:

@@ -119,15 +119,13 @@ def test_hpc_test_only_kind_passes_publish_false(tmp_path: Path) -> None:
     assert "name: Run on HPC" in yaml
 
 
-def test_container_credentials_are_opt_in(tmp_path: Path) -> None:
-    yaml = render_single(
-        tmp_path,
-        _HPC_MANIFEST.replace('execution = "hpc-atos"', 'execution = "hpc-atos"\ncontainer-credentials = true'),
-        EXECUTION_HPC_ATOS,
+@pytest.mark.parametrize("value", ["true", "false"])
+def test_container_credentials_reject_booleans(tmp_path: Path, value: str) -> None:
+    manifest = _HPC_MANIFEST.replace(
+        'execution = "hpc-atos"', f'execution = "hpc-atos"\ncontainer-credentials = {value}'
     )
-    assert "credentials:" in yaml
-    assert "username: ${{ secrets.ECCR_PULL_ROBOT_NAME }}" in yaml
-    assert "password: ${{ secrets.ECCR_PULL_ROBOT_TOKEN }}" in yaml
+    with pytest.raises(SchemaError, match="must be a secret prefix"):
+        render_single(tmp_path, manifest, EXECUTION_HPC_ATOS)
 
 
 def test_container_credentials_name_a_secret_pair(tmp_path: Path) -> None:

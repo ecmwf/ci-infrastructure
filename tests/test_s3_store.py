@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 from botocore.exceptions import ClientError
@@ -44,15 +45,15 @@ class FakeS3:
             raise self._missing("HeadObject")
         return {"ContentLength": len(self.objects[Key])}
 
-    def upload_file(self, Filename: str, Bucket: str, Key: str) -> None:  # noqa: N803
-        self.put(Key, Path(Filename).read_bytes(), NOW)
-
     def put(self, key: str, data: bytes, written: datetime) -> None:
         self.objects[key] = data
         self.written[key] = written
 
-    def delete_object(self, Bucket: str, Key: str) -> None:  # noqa: N803
-        del self.objects[Key], self.written[Key]
+    def delete_objects(self, Bucket: str, Delete: Mapping[str, Any]) -> dict[str, Any]:  # noqa: N803
+        assert len(Delete["Objects"]) <= 1000
+        for obj in Delete["Objects"]:
+            del self.objects[obj["Key"]], self.written[obj["Key"]]
+        return {}
 
     def get_bucket_versioning(self, Bucket: str) -> dict[str, str]:  # noqa: N803
         return self.versioning
@@ -67,8 +68,10 @@ class FakeS3:
             raise self._missing("GetObject")
         return {"Body": io.BytesIO(self.objects[Key])}
 
-    def put_object(self, Bucket: str, Key: str, Body: bytes) -> None:  # noqa: N803
-        self.put(Key, Body, NOW)
+    def put_object(self, Bucket: str, Key: str, Body: bytes | BinaryIO, IfNoneMatch: str = "") -> None:  # noqa: N803
+        if IfNoneMatch == "*" and Key in self.objects:
+            raise ClientError({"Error": {"Code": "PreconditionFailed", "Message": "At least one"}}, "PutObject")
+        self.put(Key, Body if isinstance(Body, bytes) else Body.read(), NOW)
 
     def list_objects_v2(self, **kwargs: Any) -> dict[str, object]:
         keys = [k for k in sorted(self.objects) if k.startswith(kwargs["Prefix"])]
@@ -103,6 +106,28 @@ def test_download_creates_the_destination_parent_directory(fake: FakeS3, tmp_pat
     dest = tmp_path / "not" / "yet" / "there" / "out.tar.gz"
     assert s3_store.download("pkg-1", dest, client=fake) is True
     assert dest.parent.is_dir()
+
+
+def test_upload_keeps_the_artifact_another_run_stored(fake: FakeS3, tmp_path: Path) -> None:
+    first, second = tmp_path / "first.tar.gz", tmp_path / "second.tar.gz"
+    first.write_bytes(b"first build")
+    second.write_bytes(b"second build")
+
+    assert s3_store.upload("pkg-1", first, client=fake) is True
+    assert s3_store.upload("pkg-1", second, client=fake) is False
+    assert fake.objects[s3_store.artifact_key("pkg-1")] == b"first build"
+
+
+@pytest.mark.parametrize("code", ["AccessDenied", "SlowDown"])
+def test_upload_raises_other_client_errors(tmp_path: Path, code: str) -> None:
+    class Failing(FakeS3):
+        def put_object(self, Bucket: str, Key: str, Body: bytes | BinaryIO, IfNoneMatch: str = "") -> None:  # noqa: N803
+            raise ClientError({"Error": {"Code": code, "Message": "nope"}}, "PutObject")
+
+    src = tmp_path / "src.tar.gz"
+    src.write_bytes(b"x")
+    with pytest.raises(ClientError):
+        s3_store.upload("pkg-1", src, client=Failing())
 
 
 def test_download_missing_returns_false(fake: FakeS3, tmp_path: Path) -> None:

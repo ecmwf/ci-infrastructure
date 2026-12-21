@@ -1731,11 +1731,13 @@ def _run(
             print(f"Run not marked beside the artifacts it builds: {e}")
     # After all legs, so a producer flagged by several legs is planned once.
     branch = current_branch or os.environ.get("GITHUB_HEAD_REF") or os.environ.get("GITHUB_REF_NAME") or "main"
+    # A rebuilt producer without the sync branch would otherwise resolve its deps at their default refs.
+    used_pins = format_pins(_used_pins(pins, own_repo, own_sha, matrices_out))
     # A rebuild at a release tag builds against the same releases: every pin, and its tag as the branch.
     plans_out = [
         plan_record(p, from_sha=own_sha, branch=p.ref, pin=format_pins(pins))
         if release_tags.get(p.repo) == p.ref
-        else plan_record(p, from_sha=own_sha, branch=branch, pin=pin)
+        else plan_record(p, from_sha=own_sha, branch=branch, pin=used_pins)
         for p in dispatch_plans.values()
     ]
     if plans_out:
@@ -1757,7 +1759,7 @@ def _run(
     }
     outputs["json"] = json.dumps(matrices_out, separators=(",", ":"))
     outputs["own-sha"] = own_sha
-    outputs["pins"] = format_pins(_used_pins(pins, own_repo, own_sha, matrices_out))
+    outputs["pins"] = used_pins
     outputs["artifacts"] = " ".join(sorted(published))
     outputs["dispatch-plans"] = json.dumps(plans_out, separators=(",", ":"))
     outputs["versions"] = json.dumps(
