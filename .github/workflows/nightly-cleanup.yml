@@ -4,7 +4,7 @@
 
 name: Nightly cleanup
 
-# Age-based GC of citester's whole $SCRATCH, over troika's ssh connection, and
+# Removes from citester's $SCRATCH what has not changed for a day, and
 # the oldest-written S3 objects down to half an assumed quota per bucket.
 on:
   schedule:
@@ -35,22 +35,24 @@ jobs:
     steps:
       - uses: ecmwf/ci-infrastructure/actions/announce-image@main
 
-      - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
-
-      - name: Garbage-collect the scratch dir
-        shell: bash
-        env:
-          OLDER_THAN_DAYS: ${{ github.event.inputs.older-than-days || '1' }}
-          DRYRUN: ${{ github.event.inputs.dryrun || 'false' }}
-        run: |
-          set -euo pipefail
-          args=(
-            --site hpc-batch
-            --scratch-dir "\$SCRATCH"
-            --older-than-days "$OLDER_THAN_DAYS"
-          )
-          if [ "$DRYRUN" = "true" ]; then args+=(--dryrun); fi
-          "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc gc "${args[@]}"
+      - name: Remove what has not changed lately
+        uses: ecmwf/ci-infrastructure/actions/execute-on-hpc-login@main
+        with:
+          site: hpc-batch
+          working-directory: $SCRATCH
+          env: |
+            DAYS=${{ inputs.older-than-days || '1' }}
+            DRYRUN=${{ inputs.dryrun || 'false' }}
+          run: |
+            minutes=$((DAYS * 1440))
+            action=(-exec rm -rf {} +)
+            if [ "$DRYRUN" = true ]; then action=(-print); fi
+            lfs quota -h -u "$USER" "$SCRATCH"
+            trap 'lfs quota -h -u "$USER" "$SCRATCH"' EXIT
+            # By ctime, as unpacking sets mtime back. A directory goes as a whole, unless something in it is
+            # newer. .ec_purge holds the reports of the system's own purge, which belong to root.
+            find "$SCRATCH" -mindepth 1 -maxdepth 5 -path "$SCRATCH/.ec_purge" -prune -o -cmin +"$minutes" \
+              -exec sh -c '[ -z "$(find "$1" -cmin -"$2" -print -quit)" ]' _ {} "$minutes" \; -prune "${action[@]}"
 
   s3:
     strategy:

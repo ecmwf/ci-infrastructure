@@ -33,7 +33,7 @@ import click
 from .. import s3_store
 from .._errors import CIError
 from .._github_api import EXECUTION_HPC_ATOS, write_outputs
-from . import gc_remote, jobscript, login, transfer
+from . import jobscript, login, transfer
 from .site import SlurmSiteLike, ensure_batch_site, load_site, resolve_remote_path
 
 ACTIVE_STATES: Final = frozenset(
@@ -338,17 +338,6 @@ def parse_job_env(lines: str) -> dict[str, str]:
     return env
 
 
-def run_gc(conn: Any, *, scratch_dir: str, older_than_days: int, dryrun: bool = False) -> None:
-    """Run ``gc_remote.py`` on the cluster, where walking the tree is not a round trip per directory."""
-    program = Path(gc_remote.__file__).read_bytes()
-    argv = ["/usr/bin/python3", "-I", "-", scratch_dir, str(older_than_days), "dryrun" if dryrun else "remove"]
-    proc = conn.execute(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    stdout, _ = proc.communicate(program)
-    print(transfer.output_text(stdout).rstrip())
-    if proc.returncode != 0:
-        raise CIError(f"GC of {scratch_dir} failed (exit {proc.returncode}); see above.")
-
-
 def drop_staging(conn: Any, paths: RemotePaths, *, run_id: str) -> None:
     """Free the staging tree once its job is over; the artifact cache is S3, so nothing reads it again.
 
@@ -360,16 +349,7 @@ def drop_staging(conn: Any, paths: RemotePaths, *, run_id: str) -> None:
         ):
             transfer.remove_tree(conn, remote_dir=paths.staging)
     except CIError as exc:
-        print(f"::warning::submit-wait: could not remove {paths.staging}; the nightly gc will: {exc}")
-
-
-def report_quota(conn: Any, path: str) -> None:
-    """Shows blocks and files: "Disk quota exceeded" is raised for either. Lustre first, then quota(1)."""
-    q = shlex.quote(path)
-    probe = f'lfs quota -h -u "$USER" {q} 2>/dev/null || quota -s 2>/dev/null || echo "no quota tool found"'
-    proc = conn.execute(["bash", "-c", probe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    stdout, _ = proc.communicate()
-    print(stdout.decode(errors="replace").rstrip() if isinstance(stdout, bytes) else str(stdout).rstrip())
+        print(f"::warning::submit-wait: could not remove {paths.staging}; the nightly cleanup will: {exc}")
 
 
 def _install_cancel_handler(site: SlurmSiteLike, script_path: Path, output: str, jid: int) -> None:
@@ -814,36 +794,6 @@ def cancel(
     # troika's kill() takes a script path; with an explicit jid a placeholder is fine.
     _, status = cancel_job(site=site, script_path=Path(f"job-{artifact_name}.sh"), output=output, jid=found)
     print(f"cancel: requested cancellation of job {found} for '{artifact_name}' (status: {status}).")
-
-
-@main.command("gc", help="Remove everything in a cluster dir that has not changed for N days.")
-@_site_options
-@click.option(
-    "--scratch-dir",
-    "scratch_dir",
-    required=True,
-    help="Cluster dir to sweep. May name cluster variables (e.g. '$SCRATCH').",
-)
-@click.option("--older-than-days", "older_than_days", type=int, default=1, help="Age threshold in days (default: 1)")
-@click.option("--dryrun", is_flag=True, default=False, help="List what would be removed; delete nothing")
-def gc(
-    site_name: str,
-    troika_config: str | None,
-    troika_user: str | None,
-    scratch_dir: str,
-    older_than_days: int,
-    dryrun: bool,
-) -> None:
-    site = load_site(site_name, config_path=troika_config, user=troika_user)
-    resolved = resolve_remote_path(site._connection, scratch_dir)
-    _require_nested_remote_path("gc", scratch_dir, resolved)
-    print("gc: quota before:")
-    report_quota(site._connection, resolved)
-    try:
-        run_gc(site._connection, scratch_dir=resolved, older_than_days=older_than_days, dryrun=dryrun)
-    finally:
-        print("gc: quota after:")
-        report_quota(site._connection, resolved)
 
 
 def _require_nested_remote_path(command: str, remote_dir: str, resolved: str) -> None:
