@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -48,8 +49,11 @@ class FakeS3:
         self.objects[key] = data
         self.written[key] = written
 
-    def delete_object(self, Bucket: str, Key: str) -> None:  # noqa: N803
-        del self.objects[Key], self.written[Key]
+    def delete_objects(self, Bucket: str, Delete: Mapping[str, Any]) -> dict[str, Any]:  # noqa: N803
+        assert len(Delete["Objects"]) <= 1000
+        for obj in Delete["Objects"]:
+            del self.objects[obj["Key"]], self.written[obj["Key"]]
+        return {}
 
     def get_bucket_versioning(self, Bucket: str) -> dict[str, str]:  # noqa: N803
         return self.versioning

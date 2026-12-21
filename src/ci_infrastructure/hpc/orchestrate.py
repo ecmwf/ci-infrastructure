@@ -338,31 +338,6 @@ def parse_job_env(lines: str) -> dict[str, str]:
     return env
 
 
-#: Swept at maxdepth 1 by age. "transfer-e2e" holds smoke-test-hpc.yml's trees.
-GC_SUBDIRS: Final = ("staging", "install", "hpc-jobs", "locks", "transfer-e2e", "runs")
-
-
-def run_gc(conn: Any, *, remote_work_dir: str, older_than_days: int, dryrun: bool = False) -> None:
-    # -mmin, not -mtime: -mtime +1 rounds the age down to whole days and so spares 47 hours.
-    # -print in both modes: the listing is what gets counted.
-    action = "-print" if dryrun else "-print -exec rm -rf {} +"
-    for sub in GC_SUBDIRS:
-        base = f"{remote_work_dir.rstrip('/')}/{sub}"
-        quoted = shlex.quote(base)
-        find = f"find {quoted} -mindepth 1 -maxdepth 1 -mmin +{older_than_days * 1440} {action}"
-        proc = conn.execute(
-            ["bash", "-c", f"if test -d {quoted}; then {find}; fi"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-        stdout, stderr = proc.communicate()
-        listing = transfer.output_text(stdout).strip()
-        if proc.returncode != 0:
-            detail = transfer.output_text(stderr).strip()
-            raise CIError(f"GC of {base} failed (exit {proc.returncode}): {detail}")
-        count = len(listing.splitlines()) if listing else 0
-        verb = "would remove" if dryrun else "removed"
-        print(f"gc: {base}: {verb} {count} entries")
-
-
 def drop_staging(conn: Any, paths: RemotePaths, *, run_id: str) -> None:
     """Free the staging tree once its job is over; the artifact cache is S3, so nothing reads it again.
 
@@ -374,16 +349,7 @@ def drop_staging(conn: Any, paths: RemotePaths, *, run_id: str) -> None:
         ):
             transfer.remove_tree(conn, remote_dir=paths.staging)
     except CIError as exc:
-        print(f"::warning::submit-wait: could not remove {paths.staging}; the nightly gc will: {exc}")
-
-
-def report_quota(conn: Any, path: str) -> None:
-    """Shows blocks and files: "Disk quota exceeded" is raised for either. Lustre first, then quota(1)."""
-    q = shlex.quote(path)
-    probe = f'lfs quota -h -u "$USER" {q} 2>/dev/null || quota -s 2>/dev/null || echo "no quota tool found"'
-    proc = conn.execute(["bash", "-c", probe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    stdout, _ = proc.communicate()
-    print(stdout.decode(errors="replace").rstrip() if isinstance(stdout, bytes) else str(stdout).rstrip())
+        print(f"::warning::submit-wait: could not remove {paths.staging}; the nightly cleanup will: {exc}")
 
 
 def _install_cancel_handler(site: SlurmSiteLike, script_path: Path, output: str, jid: int) -> None:
@@ -828,33 +794,6 @@ def cancel(
     # troika's kill() takes a script path; with an explicit jid a placeholder is fine.
     _, status = cancel_job(site=site, script_path=Path(f"job-{artifact_name}.sh"), output=output, jid=found)
     print(f"cancel: requested cancellation of job {found} for '{artifact_name}' (status: {status}).")
-
-
-@main.command("gc", help="Remove per-artifact trees under the cluster work dir older than N days.")
-@_site_options
-@click.option(
-    "--remote-work-dir",
-    "remote_work_dir",
-    required=True,
-    help="Cluster work dir to sweep. May name cluster variables (e.g. '$SCRATCH/github-ci').",
-)
-@click.option("--older-than-days", "older_than_days", type=int, default=1, help="Age threshold in days (default: 1)")
-@click.option("--dryrun", is_flag=True, default=False, help="List what would be removed; delete nothing")
-def gc(
-    site_name: str,
-    troika_config: str | None,
-    troika_user: str | None,
-    remote_work_dir: str,
-    older_than_days: int,
-    dryrun: bool,
-) -> None:
-    site = load_site(site_name, config_path=troika_config, user=troika_user)
-    resolved = resolve_remote_path(site._connection, remote_work_dir)
-    print("gc: quota before:")
-    report_quota(site._connection, resolved)
-    run_gc(site._connection, remote_work_dir=resolved, older_than_days=older_than_days, dryrun=dryrun)
-    print("gc: quota after:")
-    report_quota(site._connection, resolved)
 
 
 def _require_nested_remote_path(command: str, remote_dir: str, resolved: str) -> None:
