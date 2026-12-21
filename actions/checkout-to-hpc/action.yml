@@ -156,7 +156,7 @@ runs:
         allow-unsafe-pr-checkout: ${{ inputs.allow-unsafe-pr-checkout }}
 
     - id: push
-      uses: ecmwf/ci-infrastructure/actions/push-hpc-tree@main
+      uses: $/actions/push-hpc-tree
       with:
         site: ${{ inputs.site }}
         local-dir: ${{ github.workspace }}/${{ steps.local.outputs.path }}
