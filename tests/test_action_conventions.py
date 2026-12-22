@@ -120,6 +120,15 @@ def test_the_bootstrap_is_nested_first_and_only_behind_an_opt_in() -> None:
                     assert step.get("if") == cond, f"{path.parent.name}: a step using the package must share if: {cond}"
 
 
+@pytest.mark.parametrize("path", _action_files(), ids=lambda p: p.parent.name)
+def test_sibling_actions_are_called_at_the_callers_commit(path: Path) -> None:
+    for step in _steps(yaml.safe_load(path.read_text())):
+        uses = str(step.get("uses", ""))
+        assert not uses.startswith("ecmwf/ci-infrastructure/"), f"{uses}: call it as $/actions/<name>"
+        if uses.startswith("$/"):
+            assert (REPO_ROOT / uses.removeprefix("$/") / "action.yml").is_file(), f"no such action: {uses}"
+
+
 def test_stdlib_only_exemptions_exist_and_run_python() -> None:
     for name in STDLIB_ONLY:
         path = ACTIONS_DIR / name / "action.yml"
