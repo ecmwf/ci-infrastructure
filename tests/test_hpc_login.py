@@ -263,8 +263,15 @@ def test_submit_run_needs_a_work_dir(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_cancel_run_stops_the_submitter_then_cancels_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[Any] = []
+
+    class Conn:
+        def execute(self, argv: Sequence[str], **_: Any) -> FakeProc:
+            calls.append(tuple(argv))
+            return FakeProc()
+
     monkeypatch.setattr(orch, "stop_local_submitters", lambda name, command: calls.append(("stop", name, command)))
-    monkeypatch.setattr(orch, "load_site", lambda *_a, **_k: _Site(None))
+    monkeypatch.setattr(orch, "load_site", lambda *_a, **_k: _Site(Conn()))
+    monkeypatch.setattr(orch, "resolve_remote_path", lambda _conn, path: path.replace("$SCRATCH", "/scratch"))
     monkeypatch.setattr(orch, "find_active_job_by_name", lambda _conn, job_name, user: 42)
 
     def cancel_job(**kw: Any) -> tuple[int, None]:
@@ -274,4 +281,84 @@ def test_cancel_run_stops_the_submitter_then_cancels_the_job(monkeypatch: pytest
     monkeypatch.setattr(orch, "cancel_job", cancel_job)
     result = CliRunner().invoke(orch.main, ["cancel-run", "--site", "ac-batch", "--job-name", "gh-x-1-1-abc"])
     assert result.exit_code == 0, result.output
-    assert calls == [("stop", "gh-x-1-1-abc", "submit-run"), ("cancel", 42)]
+    assert calls == [
+        ("stop", "gh-x-1-1-abc", "submit-run"),
+        ("rm", "-f", "/scratch/github-ci/hpc-jobs/gh-x-1-1-abc.secrets"),
+        ("cancel", 42),
+    ]
+
+
+def _write_secrets(path: Path, secrets: dict[str, str]) -> None:
+    subprocess.run(["bash"], input=login.secrets_program(str(path), secrets), text=True, check=True)
+
+
+@pytest.mark.parametrize(("body", "sentinel"), [('echo "got $TOKEN"', "SUCCESS"), ("exit 3", "FAILURE")])
+def test_job_script_sources_the_secrets_file_and_removes_it_at_the_end(
+    tmp_path: Path, body: str, sentinel: str
+) -> None:
+    secrets = tmp_path / "j.secrets"
+    token = "a'b\"c $HOME `x`"
+    _write_secrets(secrets, {"TOKEN": token})
+    assert secrets.stat().st_mode & 0o077 == 0
+    script = _job(body, secrets_file=str(secrets))
+    assert token not in script
+    path = tmp_path / "job.sh"
+    path.write_text(script)
+    proc = subprocess.run(["bash", str(path)], capture_output=True, text=True, env={"SLURM_JOB_ID": "42"})
+    lines = proc.stdout.splitlines()
+    assert lines[-1] == f"Finished: {sentinel} 42"
+    if sentinel == "SUCCESS":
+        assert f"got {token}" in lines
+    assert not secrets.exists()
+
+
+def test_job_script_fails_without_its_secrets_file(tmp_path: Path) -> None:
+    path = tmp_path / "job.sh"
+    path.write_text(_job("echo never", secrets_file=str(tmp_path / "gone.secrets")))
+    proc = subprocess.run(["bash", str(path)], capture_output=True, text=True, env={"SLURM_JOB_ID": "42"})
+    assert proc.stdout.splitlines()[-1] == "Finished: FAILURE 42"
+    assert "secrets file" in proc.stderr + proc.stdout
+
+
+@pytest.mark.parametrize("verdict", ["SUCCESS", "FAILURE"])
+def test_submit_run_ships_secrets_beside_the_job_script_and_removes_them(
+    monkeypatch: pytest.MonkeyPatch, verdict: str
+) -> None:
+    calls: list[Any] = []
+    programs: list[str] = []
+
+    class Conn:
+        def execute(self, argv: Sequence[str], **_: Any) -> FakeProc:
+            calls.append(tuple(argv))
+            return FakeProc()
+
+    submitted: dict[str, Any] = {}
+
+    def submit(**kw: Any) -> tuple[int, str]:
+        submitted.update(kw, script=Path(kw["script_path"]).read_text())
+        return 42, "submitted"
+
+    def execute(_conn: Any, program: str, *, name: str) -> int:
+        programs.append(program)
+        return 0
+
+    monkeypatch.setattr(login, "execute", execute)
+    monkeypatch.setattr(orch, "load_site", lambda *_a, **_k: _Site(Conn()))
+    monkeypatch.setattr(orch, "ensure_batch_site", lambda *_a: None)
+    monkeypatch.setattr(orch, "resolve_remote_path", lambda _conn, path: path.replace("$SCRATCH", "/scratch"))
+    monkeypatch.setattr(orch, "submit_or_reattach", submit)
+    monkeypatch.setattr(orch, "_install_cancel_handler", lambda *_a: None)
+    monkeypatch.setattr(orch, "_stream_job_output", lambda *_a: None)
+    monkeypatch.setattr(orch, "_stop_stream", lambda _p: None)
+    monkeypatch.setattr(orch, "_echo_remote_output", lambda *_a: None)
+    monkeypatch.setattr(orch, "wait_for_job", lambda **_k: verdict)
+    monkeypatch.setenv("HPC_SECRETS", "TOKEN=s3cr3t")
+    result = CliRunner().invoke(
+        orch.main, ["submit-run", "--site", "ac-batch", "--run", "./test.sh", "--job-name", "gh-x-1-1-abc"]
+    )
+    secrets = "/scratch/github-ci/hpc-jobs/gh-x-1-1-abc.secrets"
+    assert (result.exit_code == 0) == (verdict == "SUCCESS"), result.output
+    assert "s3cr3t" not in submitted["script"] + result.output
+    assert f". {secrets}" in submitted["script"]
+    assert programs == [login.secrets_program(secrets, {"TOKEN": "s3cr3t"})]
+    assert calls[-1] == ("rm", "-f", secrets)

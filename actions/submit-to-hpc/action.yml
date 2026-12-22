@@ -8,7 +8,7 @@ description: >
   runner: the job's output streams to the step log, and the step fails when the
   job does. Cancelling the workflow or timing out cancels the job. The program is
   written into the job script on the cluster, so it and env must hold no secrets;
-  use execute-on-hpc-login for those. The work dir, holding the job's script and
+  pass those in secrets. The work dir, holding the job's script and
   output, comes from HPC_CI_REMOTE_WORK_DIR in the environment.
 
 inputs:
@@ -42,6 +42,13 @@ inputs:
     default: ''
   env:
     description: 'KEY=VALUE lines exported before the program runs, as given. No secrets.'
+    required: false
+    default: ''
+  secrets:
+    description: >
+      KEY=VALUE lines exported before the program runs, as given, like env. They
+      travel over ssh's stdin into a file only the user can read, which the job
+      sources and removes when it ends; they never enter the job script.
     required: false
     default: ''
   working-directory:
@@ -83,6 +90,7 @@ runs:
         SITE: ${{ inputs.site }}
         HPC_RUN: ${{ inputs.run }}
         HPC_ENV: ${{ inputs.env }}
+        HPC_SECRETS: ${{ inputs.secrets }}
         SCRIPT: ${{ inputs.script }}
         ARGS: ${{ inputs.args }}
         MODULES: ${{ inputs.modules }}
@@ -109,7 +117,8 @@ runs:
         if [ "$CLEANUP" = true ]; then args+=(--cleanup); fi
         "$CI_INFRASTRUCTURE_PYTHON" -I -u -m ci_infrastructure.hpc submit-run "${args[@]}"
 
-    # A cancelled step's process gets no signal through the container hook, so its SLURM job would run on.
+    # A cancelled step's process gets no signal through the container hook, so its SLURM job would run on;
+    # cancel-run also removes the job's secrets file.
     - name: Cancel the SLURM job
       if: cancelled() && steps.name.outputs.job-name != ''
       shell: bash

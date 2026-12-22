@@ -1014,6 +1014,9 @@ def exec_login(
 @click.option("--sbatch", "sbatch", default="", help="#SBATCH lines, or bare options such as --qos=nf")
 @click.option("--job-name", "job_name", required=True, help="Unique SLURM job name; cancel-run finds the job by it")
 @click.option("--timeout", "timeout_minutes", type=int, default=_DEFAULT_WAIT_TIMEOUT // 60, help="Minutes to wait")
+@click.option(
+    "--secrets", "job_secrets", default="", envvar="HPC_SECRETS", help="KEY=VALUE lines, never in the job script"
+)
 def submit_run(
     site_name: str,
     troika_config: str | None,
@@ -1029,9 +1032,11 @@ def submit_run(
     sbatch: str,
     job_name: str,
     timeout_minutes: int,
+    job_secrets: str,
 ) -> None:
     body = _body(run, script)
     env = login.parse_env(job_env)
+    secrets = login.parse_env(job_secrets)
     login.check_job_name(job_name)
     if not remote_work_dir:
         raise CIError(
@@ -1047,6 +1052,7 @@ def submit_run(
     _require_nested_remote_path("submit-run", remote_work_dir, work_dir)
     jobs_dir = f"{work_dir}/hpc-jobs"
     output = f"{jobs_dir}/{job_name}.out"
+    secrets_file = _secrets_file(jobs_dir, job_name) if secrets else ""
     rendered = login.job_script(
         body=body,
         args=shlex.split(args),
@@ -1057,66 +1063,94 @@ def submit_run(
         env=env,
         working_directory=directory,
         create=create,
+        secrets_file=secrets_file,
     )
     print(f"::group::Job script for {job_name}")
     print(rendered, end="")
     print("::endgroup::")
-    with tempfile.TemporaryDirectory() as tmp:
-        script_path = Path(tmp) / f"{job_name}.sh"
-        write_job_script(script_path, rendered)
-        jid, action = submit_or_reattach(
-            site=site, script_path=script_path, user=None, output=output, job_name=job_name, dryrun=dryrun
-        )
-    if dryrun:
-        print("submit-run: dry run complete (no job submitted).")
-        return
-
-    _install_cancel_handler(site, script_path, output, jid)
-    print(f"submit-run: {action} job {jid} on site '{site_name}'. Waiting for completion...")
-    print(f"submit-run: --- live job output ({output}) ---")
-    streamer = _stream_job_output(site._connection, output, jid)
     try:
-        verdict = wait_for_job(
-            sentinel_waiter=_remote_sentinel_waiter(site._connection, output, jid),
-            state_getter=lambda: site._get_state(jid, strict=False),
-            timeout=timeout_minutes * 60,
-            on_tick=_StatusReporter(site._connection, jid),
-            tick_interval=_STATUS_INTERVAL,
-        )
-    finally:
-        _stop_stream(streamer)
-    print("submit-run: --- end live job output ---")
-    if verdict in ("VANISHED", "TIMEOUT"):
-        _echo_remote_output(site._connection, output)
-    if verdict == "TIMEOUT":
+        if secrets and not dryrun:
+            site._connection.execute(["mkdir", "-p", jobs_dir]).communicate()
+            program = login.secrets_program(secrets_file, secrets)
+            returncode = login.execute(site._connection, program, name="submit-run")
+            if returncode != 0:
+                raise CIError(f"submit-run: could not write the secrets file {secrets_file} (exit status {returncode})")
+        with tempfile.TemporaryDirectory() as tmp:
+            script_path = Path(tmp) / f"{job_name}.sh"
+            write_job_script(script_path, rendered)
+            jid, action = submit_or_reattach(
+                site=site, script_path=script_path, user=None, output=output, job_name=job_name, dryrun=dryrun
+            )
+        if dryrun:
+            print("submit-run: dry run complete (no job submitted).")
+            return
+        _install_cancel_handler(site, script_path, output, jid)
+        print(f"submit-run: {action} job {jid} on site '{site_name}'. Waiting for completion...")
+        print(f"submit-run: --- live job output ({output}) ---")
+        streamer = _stream_job_output(site._connection, output, jid)
         try:
-            _, status = cancel_job(site=site, script_path=script_path, output=output, jid=jid)
-            print(f"submit-run: cancelled job {jid} after the timeout (status: {status}).")
-        except Exception as exc:  # noqa: BLE001 - the timeout is the error to report
-            print(f"::warning::submit-run: could not cancel job {jid} after the timeout: {exc}")
-    if verdict == "SUCCESS":
-        # troika copies the script next to the output.
-        site._connection.execute(["rm", "-f", output, f"{jobs_dir}/{job_name}.sh"]).communicate()
-        print(f"submit-run: job {jid} finished successfully.")
-        if target:
-            transfer.remove_tree(site._connection, remote_dir=target)
-            print(f"submit-run: removed {target}")
-        return
-    detail = {
-        "FAILURE": "the job exited non-zero",
-        "VANISHED": "the job left the scheduler without reporting (killed / cancelled / node failure)",
-        "TIMEOUT": f"the wait timed out after {timeout_minutes} minutes",
-    }[verdict]
-    raise CIError(f"HPC job {jid} ({job_name}) did not succeed: {detail}. Job output: {output}")
+            verdict = wait_for_job(
+                sentinel_waiter=_remote_sentinel_waiter(site._connection, output, jid),
+                state_getter=lambda: site._get_state(jid, strict=False),
+                timeout=timeout_minutes * 60,
+                on_tick=_StatusReporter(site._connection, jid),
+                tick_interval=_STATUS_INTERVAL,
+            )
+        finally:
+            _stop_stream(streamer)
+        print("submit-run: --- end live job output ---")
+        if verdict in ("VANISHED", "TIMEOUT"):
+            _echo_remote_output(site._connection, output)
+        if verdict == "TIMEOUT":
+            try:
+                _, status = cancel_job(site=site, script_path=script_path, output=output, jid=jid)
+                print(f"submit-run: cancelled job {jid} after the timeout (status: {status}).")
+            except Exception as exc:  # noqa: BLE001 - the timeout is the error to report
+                print(f"::warning::submit-run: could not cancel job {jid} after the timeout: {exc}")
+        if verdict == "SUCCESS":
+            # troika copies the script next to the output.
+            site._connection.execute(["rm", "-f", output, f"{jobs_dir}/{job_name}.sh"]).communicate()
+            print(f"submit-run: job {jid} finished successfully.")
+            if target:
+                transfer.remove_tree(site._connection, remote_dir=target)
+                print(f"submit-run: removed {target}")
+            return
+        detail = {
+            "FAILURE": "the job exited non-zero",
+            "VANISHED": "the job left the scheduler without reporting (killed / cancelled / node failure)",
+            "TIMEOUT": f"the wait timed out after {timeout_minutes} minutes",
+        }[verdict]
+        raise CIError(f"HPC job {jid} ({job_name}) did not succeed: {detail}. Job output: {output}")
+    finally:
+        # The job removes it when it ends; this covers a job that never ran or was killed.
+        if secrets_file and not dryrun:
+            site._connection.execute(["rm", "-f", secrets_file]).communicate()
+
+
+def _secrets_file(jobs_dir: str, job_name: str) -> str:
+    return f"{jobs_dir}/{job_name}.secrets"
 
 
 @main.command("cancel-run", help="Cancel the job submit-run submitted (used on workflow cancellation).")
 @click.option("--site", "site_name", required=True, help="Troika site name (see troika-config.yml)")
 @click.option("--troika-config", "troika_config", default=None, help="Path to troika config")
 @click.option("--job-name", "job_name", required=True, help="The job name given to submit-run")
-def cancel_run(site_name: str, troika_config: str | None, job_name: str) -> None:
+@click.option(
+    "--remote-work-dir",
+    "remote_work_dir",
+    default="",
+    envvar="HPC_CI_REMOTE_WORK_DIR",
+    help="Cluster work dir; its hpc-jobs/ may hold the job's secrets file",
+)
+def cancel_run(site_name: str, troika_config: str | None, job_name: str, remote_work_dir: str) -> None:
     stop_local_submitters(job_name, command="submit-run")
     site = load_site(site_name, config_path=troika_config)
+    if remote_work_dir:
+        work_dir = _resolve_reported("cancel-run", site._connection, remote_work_dir)
+        _require_nested_remote_path("cancel-run", remote_work_dir, work_dir)
+        site._connection.execute(
+            ["rm", "-f", _secrets_file(f"{work_dir}/hpc-jobs", login.check_job_name(job_name))]
+        ).communicate()
     found = find_active_job_by_name(site._connection, job_name=login.check_job_name(job_name), user=None)
     if found is None:
         print(f"cancel-run: no active job named '{job_name}'; nothing to cancel.")

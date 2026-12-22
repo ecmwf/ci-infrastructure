@@ -308,7 +308,20 @@ While the command runs, the value is in its environment,
 and other CI jobs run as the same user,
 so pass short-lived tokens, such as ``github.token`` or one from :action:`mint-token`.
 :action:`submit-to-hpc` writes the program into the job script on the cluster,
-so its ``run`` and ``env`` must hold no secrets.
+so its ``run`` and ``env`` must hold no secrets; they go in ``secrets``, as ``KEY=VALUE`` lines like ``env``.
+These travel over ssh's standard input into ``<work dir>/hpc-jobs/<job name>.secrets``, readable by the user only,
+which the job sources before the program and removes when it ends, so that a requeued job still finds it.
+The action removes it too after the wait and on cancellation, in case the job never ran or was killed.
+GitHub masks the secrets themselves in the step log, but not values the job derives from them, such as a token it fetches.
+
+.. code:: yaml
+
+   - uses: ecmwf/ci-infrastructure/actions/submit-to-hpc@main
+     with:
+       site: hpc-batch
+       secrets: |
+         REFRESH_TOKEN=${{ secrets.REFRESH_TOKEN }}
+       run: ./test.sh   # $REFRESH_TOKEN is set
 
 :action:`submit-to-hpc` streams the job's output to the step log
 and fails the step when the job fails or the wait times out;

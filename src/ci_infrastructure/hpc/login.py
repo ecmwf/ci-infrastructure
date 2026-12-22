@@ -158,8 +158,11 @@ def job_script(
     env: Mapping[str, str] | None = None,
     working_directory: str = "",
     create: bool = False,
+    secrets_file: str = "",
 ) -> str:
-    """The sentinel comes from an EXIT trap, so ``exit``, ``set -e`` and a clean end all report."""
+    """The sentinel comes from an EXIT trap, so ``exit``, ``set -e`` and a clean end all report.
+
+    ``secrets_file`` is sourced before the program and removed when the job ends, so a requeued job still finds it."""
     _shebang, header, rest = jobscript._split_header(body)
     directives = [*sbatch_lines(sbatch), *(h.strip() for h in header if h.strip().startswith("#SBATCH"))]
     for line in directives:
@@ -173,7 +176,9 @@ def job_script(
         f"#SBATCH --job-name={check_job_name(job_name)}",
         "",
         "_ci_on_exit() {",
-        "  if [ $? -eq 0 ]; then",
+        "  local status=$?",
+        *([f"  rm -f -- {shlex.quote(secrets_file)}"] if secrets_file else []),
+        "  if [ $status -eq 0 ]; then",
         f"    {jobscript.sentinel_echo(jobscript.SENTINEL_SUCCESS)}",
         "  else",
         f"    {jobscript.sentinel_echo(jobscript.SENTINEL_FAILURE)}",
@@ -181,6 +186,21 @@ def job_script(
         "}",
         "trap _ci_on_exit EXIT",
         *prologue(modules=modules, env=env, working_directory=working_directory, create=create, args=args),
+        *(_source_secrets(secrets_file) if secrets_file else []),
         *rest,
     ]
     return "\n".join(out) + "\n"
+
+
+def _source_secrets(path: str) -> list[str]:
+    quoted = shlex.quote(path)
+    return [
+        f"[ -r {quoted} ] || {{ echo 'ci: secrets file {path} is missing' >&2; exit 1; }}",
+        f". {quoted}",
+    ]
+
+
+def secrets_program(path: str, secrets: Mapping[str, str]) -> str:
+    """Writes ``secrets`` as ``export`` lines to ``path``, readable by the user only; it travels over ssh's stdin."""
+    content = "".join(f"export {name}={shlex.quote(value)}\n" for name, value in secrets.items())
+    return f"set -euo pipefail\numask 077\nprintf '%s' {shlex.quote(content)} > {shlex.quote(path)}\n"
