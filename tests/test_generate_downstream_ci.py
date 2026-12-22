@@ -1043,7 +1043,6 @@ def test_announce_image_action_needs_nothing_from_this_repo() -> None:
     assert not [s for s in steps if "uses" in s], "announce-image must not compose another action"
     script = "\n".join(s.get("run", "") for s in steps)
     for forbidden in (
-        "_ensure-python-ci-infrastructure",
         "setup-ci-infrastructure",
         "CI_INFRASTRUCTURE_PYTHON",
         "pip ",

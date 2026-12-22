@@ -29,7 +29,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: $/actions/_ensure-python-ci-infrastructure
+    - uses: $/actions/setup-ci-infrastructure
 
     - name: Validate generated workflows
       shell: bash

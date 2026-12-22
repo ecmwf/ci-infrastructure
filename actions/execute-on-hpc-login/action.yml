@@ -57,7 +57,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: $/actions/_ensure-python-ci-infrastructure
+    - uses: $/actions/setup-ci-infrastructure
 
     - name: Execute on the login node
       shell: bash

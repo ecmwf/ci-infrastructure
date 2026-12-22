@@ -47,7 +47,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: $/actions/_ensure-python-ci-infrastructure
+    - uses: $/actions/setup-ci-infrastructure
 
     - name: Push the tree up to the cluster
       id: push

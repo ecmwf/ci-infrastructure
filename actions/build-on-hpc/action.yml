@@ -103,7 +103,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: $/actions/_ensure-python-ci-infrastructure
+    - uses: $/actions/setup-ci-infrastructure
 
     - name: Configure S3 artifact store
       shell: bash

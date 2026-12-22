@@ -38,7 +38,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: $/actions/_ensure-python-ci-infrastructure
+    - uses: $/actions/setup-ci-infrastructure
 
     - name: Fetch the tree off the cluster
       id: fetch
