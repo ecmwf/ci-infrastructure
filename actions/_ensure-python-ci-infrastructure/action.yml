@@ -22,6 +22,6 @@ runs:
   using: composite
   steps:
     - id: setup
-      uses: ecmwf/ci-infrastructure/actions/setup-ci-infrastructure@main
+      uses: $/actions/setup-ci-infrastructure
       with:
         force-reinstall: ${{ inputs.force-reinstall }}
