@@ -91,7 +91,7 @@ def test_action_bootstraps_exactly_when_it_needs_the_package(path: Path) -> None
 def test_the_bootstrap_forwards_every_input_and_output_of_setup() -> None:
     bootstrap, setup = (yaml.safe_load((ACTIONS_DIR / a / "action.yml").read_text()) for a in (BOOTSTRAP, SETUP))
     [step] = _steps(bootstrap)
-    assert step["uses"] == f"ecmwf/ci-infrastructure/actions/{SETUP}@main"
+    assert step["uses"] == f"$/actions/{SETUP}"
     assert step["with"] == {name: f"${{{{ inputs.{name} }}}}" for name in setup["inputs"]}
     assert {n: i.get("default") for n, i in bootstrap["inputs"].items()} == {
         n: i.get("default") for n, i in setup["inputs"].items()
