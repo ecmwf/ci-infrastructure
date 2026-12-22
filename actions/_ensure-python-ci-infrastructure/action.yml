@@ -111,7 +111,7 @@ runs:
             echo "_ensure-python-ci-infrastructure: reusing the baked interpreter $python (package digest $baked_hash matches the checkout)"
           else
             baked_ref="${CI_INFRASTRUCTURE_BAKED_REF:-}"
-            echo "::warning::_ensure-python-ci-infrastructure: the ci-infrastructure baked into this image does not match the checkout (baked package digest ${baked_hash:-unreadable}, checkout $checkout_hash${baked_ref:+, image built from $baked_ref}); installing from the checkout instead. Expected on a pull request or just after a merge to main, until images.yml republishes the image; if it persists, check images.yml."
+            echo "::warning::_ensure-python-ci-infrastructure: the ci-infrastructure baked into this image does not match the checkout (baked package digest ${baked_hash:-unreadable}, checkout $checkout_hash${baked_ref:+, image built from $baked_ref}); installing from the checkout instead. Expected when the action is pinned to another commit than the image's, on a pull request, and just after a merge to main until images.yml republishes the image; otherwise check images.yml."
           fi
         fi
 
