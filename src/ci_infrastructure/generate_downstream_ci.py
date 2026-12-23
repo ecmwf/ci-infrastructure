@@ -698,6 +698,7 @@ def render_workflow(m: Manifest, by_pkg: Mapping[str, Manifest], *, lane: Execut
         _RESOLVE_JOB_ID: _resolve_job(m, runnable, union_cross, repos),
         REBUILD_JOB_ID: _rebuild_job(repos, [_RESOLVE_JOB_ID]),
     }
+    jobs[REBUILD_JOB_ID]["steps"] += _rebuild_request_wait_steps(m, runnable, repos)
     for kind in runnable:
         jid = job_id(m.package_name, kind)
         jobs[jid] = _kind_job(m, kind, cross_needs_per_kind[kind], repos)
@@ -916,6 +917,35 @@ def _rebuild_job(repos: Sequence[str], needs: Sequence[str] = ()) -> dict[str, A
         }
     ]
     return job
+
+
+def _wait_step(kinds: Sequence[str], matrices: str, cond: str | None = None) -> Step:
+    step: Step = {"name": f"Wait for the deps of {', '.join(kinds)}"}
+    if cond:
+        step["if"] = cond
+    step["uses"] = "ecmwf/ci-infrastructure/actions/wait-for-deps@main"
+    step["with"] = {"matrix": matrices, "kinds": ",".join(kinds), "token": "${{ steps.mint.outputs.token }}"}
+    return step
+
+
+def _rebuild_request_wait_steps(m: Manifest, runnable: Sequence[str], repos: Sequence[str]) -> list[Step]:
+    """Wait for the upstream builds before the legs take their runners.
+
+    Only a rebuild request can find them missing: downstream CI starts once they are built.
+    A kind that needs another one of this repo is left out: its dep is built after this job.
+    """
+    kinds = [
+        k
+        for k in runnable
+        if TRIGGER_REBUILD_REQUEST in m.matrices[k].triggers and all("/" in n for n in m.matrices[k].needs)
+    ]
+    if not m.deps or not kinds:
+        return []
+    cond = "inputs.rebuild-request"
+    return [
+        {"if": cond, **_reader_mint_step(repos)},
+        _wait_step(kinds, f"${{{{ needs.{_RESOLVE_JOB_ID}.outputs.json }}}}", cond),
+    ]
 
 
 # An upstream change is tested at its commit, or at the downstream runner's pins;

@@ -31,6 +31,7 @@ from .generate_downstream_ci import (
     _rebuild_job,
     _render_doc,
     _resolver_mint_step,
+    _wait_step,
     container_credentials,
     upstream_repos,
 )
@@ -117,15 +118,6 @@ def _checkout(m: Manifest) -> Step:
 
 def _matrix(kind: str) -> str:
     return f"${{{{ fromJSON(needs.{RESOLVE}.outputs.matrices).{kind} }}}}"
-
-
-def _wait_step(kinds: Sequence[str], matrices: str, cond: str | None = None) -> Step:
-    step: Step = {"name": f"Wait for the deps of {', '.join(kinds)}"}
-    if cond:
-        step["if"] = cond
-    step["uses"] = f"{_ACTIONS}/wait-for-deps@main"
-    step["with"] = {"matrix": matrices, "kinds": ",".join(kinds), "token": "${{ steps.mint.outputs.token }}"}
-    return step
 
 
 def _kind_job(m: Manifest, kind: str, *, repos: Sequence[str], waits: Mapping[str, str]) -> dict[str, Any]:

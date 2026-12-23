@@ -2714,10 +2714,61 @@ def test_resolve_holds_the_reader_key_and_the_dispatcher_key_sits_in_its_own_job
     rebuild = jobs["rebuild-producers"]
     assert rebuild["needs"] == ["resolve"]
     assert not any("checkout" in s.get("uses", "") for s in rebuild["steps"])
-    [step] = rebuild["steps"]
+    step = rebuild["steps"][0]
     assert step["uses"] == "ecmwf/ci-infrastructure/actions/dispatch-producers@main"
     assert step["with"]["repositories"] == "a,b,c"
     assert step["with"]["client-id"] == "${{ vars.CI_DISPATCHER_APP_CLIENT_ID }}"
+
+
+def test_a_rebuild_request_waits_for_its_upstreams_before_the_legs_take_a_runner(tmp_path: Path) -> None:
+    """Not `test`, which needs this repo's `build`: that starts only after the wait."""
+    _make_chain_abc(tmp_path)
+    write_repo(
+        tmp_path,
+        "b",
+        """
+        [[deps]]
+        repo = "org/a"
+        package = "a"
+        ref = "main"
+        compiler-inputs = []
+        [[trigger-downstream]]
+        repo = "org/c"
+        ref = "main"
+        [matrix.build]
+        triggers = ["upstream-change", "rebuild-request"]
+        defaults.job-script = "./.ci/build.sh"
+        [[matrix.build.include]]
+        runs-on = "ubuntu-latest"
+        [matrix.test]
+        triggers = ["rebuild-request"]
+        defaults.job-script = "./.ci/build.sh"
+        needs = ["build"]
+        [[matrix.test.include]]
+        runs-on = "ubuntu-latest"
+        [matrix.check]
+        triggers = ["upstream-change"]
+        defaults.job-script = "./.ci/build.sh"
+        [[matrix.check.include]]
+        runs-on = "ubuntu-latest"
+        """,
+    )
+    jobs = yaml.safe_load(_consumer(tmp_path, "b"))["jobs"]
+    rebuild = jobs["rebuild-producers"]
+    assert rebuild["runs-on"] == "ubuntu-latest"
+    dispatch, mint, wait = rebuild["steps"]
+    assert dispatch["uses"].endswith("/dispatch-producers@main")
+    assert mint["id"] == "mint"
+    assert wait["uses"] == "ecmwf/ci-infrastructure/actions/wait-for-deps@main"
+    assert wait["with"]["matrix"] == "${{ needs.resolve.outputs.json }}"
+    assert wait["with"]["kinds"] == "build"
+    assert mint["if"] == wait["if"] == "inputs.rebuild-request"
+    assert "rebuild-producers" in jobs["b__build"]["needs"]
+
+
+def test_a_repo_without_deps_has_nothing_to_wait_for(tmp_path: Path) -> None:
+    _make_chain_abc(tmp_path)
+    assert "wait-for-deps" not in _consumer(tmp_path, "a")
 
 
 def test_orchestrator_merges_the_plans_and_called_consumers_wait_for_the_rebuilds(tmp_path: Path) -> None:
