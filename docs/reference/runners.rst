@@ -138,6 +138,8 @@ Each is pulled as ``eccr.ecmwf.int/public-ci-images/<image>:latest``.
    |                  | `ubuntu26.04-clang23`_                              |
    |                  +-----------------------------------------------------+
    |                  | `ubuntu26.04-gcc15-gfortran15-boost-qt6`_           |
+   |                  +-----------------------------------------------------+
+   |                  | `ubuntu26.04-gcc15-gfortran15-openmpi`_             |
    +------------------+-----------------------------------------------------+
    | ``rocky8``       | `rocky8-base`_                                      |
    |                  +-----------------------------------------------------+
@@ -209,6 +211,7 @@ Each is pulled as ``eccr.ecmwf.int/public-ci-images/<image>:latest``.
 .. _ubuntu26.04-gcc15-gfortran15: https://github.com/ecmwf/ci-infrastructure/blob/main/public-images/ubuntu26.04/gcc15-gfortran15/Dockerfile
 .. _ubuntu26.04-clang23: https://github.com/ecmwf/ci-infrastructure/blob/main/public-images/ubuntu26.04/clang23/Dockerfile
 .. _ubuntu26.04-gcc15-gfortran15-boost-qt6: https://github.com/ecmwf/ci-infrastructure/blob/main/public-images/ubuntu26.04/gcc15-gfortran15-boost-qt6/Dockerfile
+.. _ubuntu26.04-gcc15-gfortran15-openmpi: https://github.com/ecmwf/ci-infrastructure/blob/main/public-images/ubuntu26.04/gcc15-gfortran15-openmpi/Dockerfile
 .. _rocky8-base: https://github.com/ecmwf/ci-infrastructure/blob/main/public-images/rocky8/base/Dockerfile
 .. _rocky8-gcc8-gfortran8: https://github.com/ecmwf/ci-infrastructure/blob/main/public-images/rocky8/gcc8-gfortran8/Dockerfile
 .. _rocky8-gcc8-gfortran8-boost-qt5: https://github.com/ecmwf/ci-infrastructure/blob/main/public-images/rocky8/gcc8-gfortran8-boost-qt5/Dockerfile
