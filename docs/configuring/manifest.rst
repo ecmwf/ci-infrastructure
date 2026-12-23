@@ -363,6 +363,8 @@ and the legs start only after it:
 
 A job per kind keeps the runner legs from waiting for an upstream's slower HPC legs.
 :action:`fetch-deps` still waits for anything that is missing after all.
+The generated ``cross-repo-trigger`` workflows wait the same way on a ``rebuild-request``, in ``rebuild-producers``;
+a downstream run does not have to, as it starts once its upstreams are built.
 
 Repositories the build fetches over git
 ---------------------------------------
