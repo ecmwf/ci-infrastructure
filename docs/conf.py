@@ -85,6 +85,7 @@ ghactions_groups = [
             "push-hpc-tree",
             "fetch-hpc-tree",
             "remove-hpc-tree",
+            "deploy-plan",
         ],
     ),
     (

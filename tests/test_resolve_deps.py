@@ -721,6 +721,16 @@ def test_python_version_input_fails_for_a_python_no_producer_leg_publishes(monke
 
 
 @pytest.mark.usefixtures("offline")
+def test_a_dep_records_the_producer_kind_and_image_that_build_it() -> None:
+    producer = _PY_LEGS_PRODUCER + '\n[matrix.build.defaults]\ncontainer = "img"\n'
+    cache = {(Repo("o/up"), Ref("main")): parse_manifest(producer)}
+    leg = {**_LEG, "python-version": "3.12"}
+    deps, _ = _resolve(_own("top"), [_dep_spec("up", python_version_input="python-version")], leg, manifest_cache=cache)
+    assert (deps[0].producer_kind, deps[0].container) == ("build", "img")
+    assert deps[0].to_json()["producer-kind"] == "build"
+
+
+@pytest.mark.usefixtures("offline")
 def test_without_python_version_input_a_dep_name_has_no_python() -> None:
     deps, _ = _resolve(_own("top"), [_dep_spec("up")], {**_LEG, "python-version": "3.12"})
     assert deps[0].python_version is None and "-py" not in deps[0].artifact_name

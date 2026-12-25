@@ -228,6 +228,9 @@ class ResolvedDep:
     # Install-relative dirs the producer asks its consumers to put on PATH, and variables to set.
     add_to_path: Sequence[str] = ()
     set_env: tuple[tuple[str, str], ...] = ()
+    # The producer's kind and image that build this variant; empty when its manifest has no matrix to tell.
+    producer_kind: str = ""
+    container: str = ""
 
     def to_json(self) -> dict[str, str | bool | list[str] | dict[str, str] | None]:
         return {
@@ -247,6 +250,8 @@ class ResolvedDep:
             "deps-hash": self.deps_hash or "",
             "add-to-path": list(self.add_to_path),
             "set-env": dict(self.set_env),
+            "producer-kind": self.producer_kind,
+            "container": self.container,
         }
 
     @classmethod
@@ -270,6 +275,8 @@ class ResolvedDep:
             add_to_path=tuple(d["add-to-path"]),
             # Absent from deps stored before set-env existed.
             set_env=tuple((d.get("set-env") or {}).items()),
+            producer_kind=d.get("producer-kind", ""),
+            container=d.get("container", ""),
         )
 
 
@@ -957,6 +964,7 @@ def resolve_leg(
         sub_specs = info.deps if info is not None else (producer.deps if producer is not None else [])
         requested = Variant(lane, platform_slug, compiler, build_type, dep_python, dep_option)
         variants = producer_variants(producer, spec.package) if producer is not None else None
+        producer_kind = container = ""
         if variants is None:
             # No matrix to tell (no manifest upstream): the requested variant over this leg stands in.
             dep_ctx = {**parent_ctx, "build-type": build_type, "platform": platform, "options": dep_option}
@@ -974,6 +982,8 @@ def resolve_leg(
                     "Add the leg to the producer, or change what this consumer requests."
                 )
             dep_ctx = dict(own_leg)
+            producer_kind = next(k for k, legs in producer.matrix.items() if any(leg is own_leg for leg in legs))
+            container = str(own_leg.get("container") or "")
 
         sub_deps: list[ResolvedDep] = []
         for sub_spec in sub_specs:
@@ -1071,6 +1081,8 @@ def resolve_leg(
             deps_hash=deps_hash8,
             add_to_path=tuple(info.add_to_path) if info is not None else (),
             set_env=info.set_env if info is not None else (),
+            producer_kind=producer_kind,
+            container=container,
         )
         visited[spec.package] = resolved
         expanded[spec.package] = [resolved]

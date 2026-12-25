@@ -122,8 +122,8 @@ outputs:
     description: >
       `pin`, plus this repo and every dep repo at the commit it resolved to: a
       later resolve of the same run given these builds against the same tree.
-      In a pull request's CI also uploaded as the run artifact `resolved-pins`
-      (pins.txt), where its downstream run reads them.
+      Also uploaded as the run artifact `resolved-pins` (pins.txt), where a pull
+      request's downstream run and a deployment of the run read them.
     value: ${{ steps.r.outputs.pins }}
   artifacts:
     description: 'Space-separated artifacts the publishing legs upload.'
@@ -189,11 +189,11 @@ runs:
           --upstream-manifest-path "$UPSTREAM_MANIFEST_PATH" \
           "${rebuild[@]}"
 
-    # A pull request's CI resolves once per run: its downstream run starts from these commits,
-    # so a merge upstream while this run builds does not give the consumers another tree.
+    # A run resolves once: a pull request's downstream run and a deployment start from these commits,
+    # so a merge upstream while this run builds does not give them another tree.
     - name: Record the resolved commits
       id: record
-      if: (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && steps.r.outputs.pins != ''
+      if: steps.r.outputs.pins != ''
       shell: bash
       env:
         PINS: ${{ steps.r.outputs.pins }}
