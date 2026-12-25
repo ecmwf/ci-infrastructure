@@ -32,7 +32,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: $/actions/_ensure-python-ci-infrastructure
+    - uses: $/actions/setup-ci-infrastructure
 
     - name: Remove the tree from the cluster
       shell: bash

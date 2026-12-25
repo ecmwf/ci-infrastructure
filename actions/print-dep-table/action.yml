@@ -29,7 +29,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: $/actions/_ensure-python-ci-infrastructure
+    - uses: $/actions/setup-ci-infrastructure
 
     - name: Print dependency table to step summary
       shell: bash

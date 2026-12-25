@@ -50,7 +50,7 @@ runs:
   using: composite
   steps:
     - if: inputs.check-workflows == 'true'
-      uses: $/actions/_ensure-python-ci-infrastructure
+      uses: $/actions/setup-ci-infrastructure
 
     - id: gate
       shell: bash

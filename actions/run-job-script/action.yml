@@ -42,7 +42,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: $/actions/_ensure-python-ci-infrastructure
+    - uses: $/actions/setup-ci-infrastructure
 
     # uv and the bases' tools for the job script on a host that is not an official image; a no-op in one.
     - uses: $/actions/ensure-environment

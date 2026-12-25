@@ -69,7 +69,7 @@ jobs:
     steps:
       - uses: ecmwf/ci-infrastructure/actions/announce-image@main
 
-      - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
+      - uses: $/actions/setup-ci-infrastructure
 
       - name: Delete the oldest-written ${{ matrix.store.name }} objects
         shell: bash

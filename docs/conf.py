@@ -122,11 +122,6 @@ ghactions_groups = [
         "For a workflow that calls the Python side itself; the actions set it up on their own.",
         ["setup-ci-infrastructure"],
     ),
-    (
-        "Internals",
-        "Nested by the actions that need it.",
-        ["_ensure-python-ci-infrastructure"],
-    ),
 ]
 
 

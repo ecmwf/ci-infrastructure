@@ -61,7 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
+      - uses: $/actions/setup-ci-infrastructure
         with:
           force-reinstall: true
 
@@ -121,7 +121,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: ecmwf/ci-infrastructure/actions/_ensure-python-ci-infrastructure@main
+      - uses: $/actions/setup-ci-infrastructure
         with:
           force-reinstall: true
 
