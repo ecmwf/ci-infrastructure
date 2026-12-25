@@ -58,6 +58,13 @@ inputs:
       actions/dispatch-producers on it in a job before the build legs.
     required: false
     default: 'false'
+  strategy:
+    description: >
+      'ref' (default): each upstream at its declared ref. 'highest' or 'lowest': each upstream
+      at the highest or lowest release tag that satisfies every `[[deps]].versions` in the
+      closure, for the compat legs; the commit under test stays at its head.
+    required: false
+    default: 'ref'
   s3-bucket:
     description: 'Artifact S3 bucket name. Empty leaves ARTIFACT_S3_BUCKET from the job environment in place.'
     required: false
@@ -131,6 +138,9 @@ outputs:
   dispatch-plans:
     description: "The producers to rebuild, for actions/dispatch-producers; '[]' for none."
     value: ${{ steps.r.outputs.dispatch-plans || '[]' }}
+  versions:
+    description: "JSON {repo: {tag, reason}} of the releases a compat strategy chose; '{}' for 'ref'."
+    value: ${{ steps.r.outputs.versions || '{}' }}
 
 runs:
   using: composite
@@ -172,6 +182,7 @@ runs:
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         MATRIX: ${{ inputs.matrix }}
         UPSTREAM_MANIFEST_PATH: ${{ inputs.upstream-manifest-path }}
+        STRATEGY: ${{ inputs.strategy }}
       run: |
         set -euo pipefail
         rebuild=()
@@ -187,6 +198,7 @@ runs:
           --expected-artifacts "$EXPECTED_ARTIFACTS" \
           --matrix "$MATRIX" \
           --upstream-manifest-path "$UPSTREAM_MANIFEST_PATH" \
+          --strategy "$STRATEGY" \
           "${rebuild[@]}"
 
     # A pull request's CI resolves once per run: its downstream run starts from these commits,
@@ -207,7 +219,8 @@ runs:
     - if: steps.record.outcome == 'success'
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
       with:
-        name: resolved-pins
+        # A compat strategy's pins never replace those of the CI run's own resolve.
+        name: ${{ inputs.strategy == 'ref' && 'resolved-pins' || format('resolved-pins-{0}', inputs.strategy) }}
         path: ${{ steps.record.outputs.dir }}/pins.txt
         overwrite: true
         if-no-files-found: error

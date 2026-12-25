@@ -13,7 +13,7 @@ from typing import Any, Final
 
 import pytest
 
-from ci_infrastructure import failure_reasons, resolve_deps, s3_store
+from ci_infrastructure import failure_reasons, resolve_deps, s3_store, versions
 from ci_infrastructure._github_api import (
     EXECUTION_HPC_ATOS,
     EXECUTION_RUNNER,
@@ -936,3 +936,76 @@ def test_a_pinned_dep_waits_for_its_run_in_flight(monkeypatch: pytest.MonkeyPatc
     """A pinned commit is rebuilt by re-running its CI, which a run in flight cannot be."""
     dep, plans = _resolve_while_base_builds(monkeypatch, "other", pins={Repo("o/base"): Ref("c" * 40)})
     assert (dep.source, plans) == ("artifact", {})
+
+
+def test_a_release_a_compat_leg_chose_is_rebuilt_at_its_tag_not_by_a_re_run() -> None:
+    """Its own CI built it against the upstreams' heads, under another deps hash."""
+    plans = _classify(
+        {},
+        _PINNED,
+        pins={Repo("o/base"): _PINNED},
+        ci_run=CiRun(7, "success", "o/base", None),
+        release_tags={Repo("o/base"): "2.5.1"},
+    )
+    [plan] = plans.values()
+    assert (plan.ref, plan.sha, plan.rerun_id) == ("2.5.1", BRANCH_HEAD, None)
+
+
+def test_a_release_is_not_rebuilt_without_rebuild_missing() -> None:
+    with pytest.raises(LegError, match="release 2.5.1 of o/base"):
+        resolve_deps._classify_orphan_pin(
+            spec=_dep_spec("base"),
+            ref=_PINNED,
+            sha=Sha(BRANCH_HEAD),
+            artifact_name=ArtifactName("base-x"),
+            manifest_cache={},
+            sync_branch=None,
+            sync_exists_by_repo={},
+            can_dispatch=False,
+            lane=EXECUTION_RUNNER,
+            dispatch_plans={},
+            pins={Repo("o/base"): _PINNED},
+            release_tags={Repo("o/base"): "2.5.1"},
+        )
+
+
+def test_a_compat_strategy_pins_the_releases_and_rebuilds_at_the_tag_with_every_pin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manifest = tmp_path / "manifest.toml"
+    manifest.write_text(_PY_LEGS_PRODUCER)
+    out = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("GITHUB_RUN_ID", "5")
+    monkeypatch.setattr(resolve_deps, "select_token", lambda: None)
+    monkeypatch.setattr(resolve_deps, "resolve_ref_to_sha", lambda repo, ref, token: Sha("c" * 40))
+    monkeypatch.setattr(resolve_deps, "bfs_load_manifests", lambda **kw: ({}, {}))
+    marked: list[Any] = []
+    monkeypatch.setattr(s3_store, "mark_building", lambda names, run_id: marked.append(names))
+    base_sha, mid_sha = "1" * 40, "2" * 40
+    choice = versions.Choice(
+        pins={"o/base": base_sha, "o/mid": mid_sha, "o/up": "3" * 40},
+        tags={"o/base": "2.5.1", "o/mid": "1.0.0", "o/up": "9.9.9"},
+        reasons={"o/base": "highest in <3", "o/mid": "newest release, unconstrained", "o/up": "x"},
+    )
+    monkeypatch.setattr(versions, "choose", lambda root, own, strategy, token, path: choice)
+    seen: dict[str, Any] = {}
+
+    def resolve_packages(*args: Any, **kwargs: Any) -> Any:
+        seen.update(kwargs)
+        plan = resolve_deps.DispatchPlan(Repo("o/base"), Ref("2.5.1"), Sha(base_sha), EXECUTION_RUNNER)
+        kwargs["dispatch_plans"][(plan.repo, plan.ref, plan.lane)] = plan
+        raise LegError("base", "rebuilding")
+
+    monkeypatch.setattr(resolve_deps, "resolve_packages", resolve_packages)
+    resolve_deps._run(str(manifest), "main", "build", "", ".ci/manifest.toml", strategy="highest")
+
+    # This repo stays at the commit under test.
+    assert seen["pins"] == {"o/base": base_sha, "o/mid": mid_sha}
+    assert seen["release_tags"] == {"o/base": "2.5.1", "o/mid": "1.0.0"}
+    outputs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+    [plan] = json.loads(outputs["dispatch-plans"])
+    assert (plan["ref"], plan["branch"]) == ("2.5.1", "2.5.1")
+    assert plan["pin"].split() == [f"o/base@{base_sha}", f"o/mid@{mid_sha}"]
+    assert json.loads(outputs["versions"])["o/base"] == {"tag": "2.5.1", "reason": "highest in <3"}
+    assert marked == []
