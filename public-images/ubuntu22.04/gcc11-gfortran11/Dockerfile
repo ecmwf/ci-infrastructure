@@ -6,7 +6,7 @@ FROM eccr.ecmwf.int/public-ci-images/ubuntu22.04-base:latest
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc-11 \
     g++-11 \
     gfortran-11 \

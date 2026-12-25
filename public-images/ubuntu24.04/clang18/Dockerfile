@@ -6,7 +6,7 @@ FROM eccr.ecmwf.int/public-ci-images/ubuntu24.04-base:latest
 
 # No Fortran: gfortran-N Depends on gcc-N, which the name does not promise.
 # libstdc++-N-dev: clang++ compiles against GCC's libstdc++ headers.
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     clang-18 \
     clang++-18 \
     clang-tidy-18 \

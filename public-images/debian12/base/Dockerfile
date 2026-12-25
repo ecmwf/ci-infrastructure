@@ -9,7 +9,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Bookworm's CMake 3.25 is below the 3.26 floor, and its Python 3.11.2 below the
 # 3.11.4 that requires-python returns to, so both are installed below.
 # build-essential is only for CPython.
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     sudo \
     git \
     openssh-client \
@@ -30,6 +30,7 @@ RUN apt-get update && apt-get install -y \
     lsb-release \
     software-properties-common \
     make \
+    dpkg-dev \
     build-essential \
     python3 \
     python3-dev \
@@ -74,7 +75,7 @@ RUN mkdir -p /etc/apt/keyrings \
     https://cli.github.com/packages stable main" \
     > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update \
- && apt-get install -y gh \
+ && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/*
 
 COPY public-images/distrust-emudhra.sh /tmp/

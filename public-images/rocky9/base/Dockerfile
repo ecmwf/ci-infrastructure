@@ -5,10 +5,10 @@
 FROM rockylinux/rockylinux:9.7
 
 # The system Python is below the 3.11 floor; python3.12 is a parallel package.
-RUN dnf -y install dnf-plugins-core \
+RUN dnf -y install --setopt=install_weak_deps=False dnf-plugins-core \
  && dnf config-manager --set-enabled crb \
 # The minimal base ships curl-minimal, which conflicts with full curl.
- && dnf -y install --allowerasing \
+ && dnf -y install --setopt=install_weak_deps=False --allowerasing \
     sudo \
     git \
     openssh-clients \
@@ -30,9 +30,11 @@ RUN dnf -y install dnf-plugins-core \
     bzip2 \
     zstd \
     make \
+    rpm-build \
     redhat-rpm-config \
     python3.12 \
     python3.12-devel \
+    python3.12-setuptools \
     python3.12-pip \
     openssl-devel \
     zlib-devel \
@@ -44,7 +46,7 @@ RUN dnf -y install dnf-plugins-core \
 RUN python3.12 -m pip install --no-cache-dir pytest
 
 RUN dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo \
- && dnf -y install gh \
+ && dnf -y install --setopt=install_weak_deps=False gh \
  && dnf clean all && rm -rf /var/cache/dnf
 
 COPY public-images/distrust-emudhra.sh /tmp/
