@@ -143,7 +143,7 @@ class Edges:
 def edges_of(manifest_text: str, repo: str) -> Edges:
     """The other repos `repo`'s manifest names."""
     try:
-        m = manifest.validate(tomllib.loads(manifest_text))
+        m = manifest.validate(tomllib.loads(manifest_text), other_repo=True)
     except (tomllib.TOMLDecodeError, ManifestSchemaError) as exc:
         print(f"::warning::{repo}: unreadable manifest, no edges: {exc}", file=sys.stderr)
         return Edges((), ())

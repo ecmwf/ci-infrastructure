@@ -8,7 +8,7 @@ Manifest
 Every repo in the graph describes itself in `.ci/manifest.toml`. Both
 :doc:`ci-infrastructure-generate <cli/ci-infrastructure-generate>` and
 :doc:`ci-infrastructure-resolve <cli/ci-infrastructure-resolve>` validate it
-against the tables below and reject unknown keys; this page is generated from
+against the tables below and reject unknown keys, except in the manifests of other repos; this page is generated from
 the pydantic schema in
 `src/ci_infrastructure/manifest.py <https://github.com/ecmwf/ci-infrastructure/blob/main/src/ci_infrastructure/manifest.py>`__.
 

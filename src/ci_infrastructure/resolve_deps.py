@@ -324,9 +324,9 @@ def _to_dep_spec(t: DepTable, package: str, own_repo: str, allow_stale: bool = F
     )
 
 
-def parse_manifest(text: str, default_repo: str | None = None) -> Manifest:
+def parse_manifest(text: str, default_repo: str | None = None, *, other_repo: bool = False) -> Manifest:
     try:
-        raw = validate_manifest(tomllib.loads(text))
+        raw = validate_manifest(tomllib.loads(text), other_repo=other_repo)
     except ManifestSchemaError as e:
         raise ValueError(str(e)) from e
     repo = raw.package.repo or default_repo
@@ -1424,7 +1424,7 @@ def bfs_load_manifests(
                 )
                 continue
             try:
-                m = parse_manifest(text, default_repo=repo)
+                m = parse_manifest(text, default_repo=repo, other_repo=True)
             except ValueError as e:
                 raise ResolveError(f"Failed to parse manifest from {repo}@{ref}: {e}") from e
             manifest_cache[(repo, ref)] = m

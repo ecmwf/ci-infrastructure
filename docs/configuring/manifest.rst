@@ -12,6 +12,10 @@ From it, :action:`resolve-deps` computes which artifacts a build needs,
 and :doc:`ci-infrastructure-generate <../reference/cli/ci-infrastructure-generate>` writes the workflows for the downstream CI.
 Both validate the manifest, reject unknown keys
 and enforce constraints, such as the dependencies being a directed, acyclic graph.
+In the manifests of other repositories they ignore unknown keys,
+since those repositories may already use a newer ``ci-infrastructure``.
+A change that must not be ignored raises the top-level ``schema``, which is ``1`` if omitted;
+an older ``ci-infrastructure`` then stops and asks for an update.
 The formal specification and complete list of fields is in :doc:`../reference/manifest`.
 This page builds up ``eckit``'s manifest step by step.
 
