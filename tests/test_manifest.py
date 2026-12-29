@@ -50,6 +50,41 @@ def test_unknown_keys_are_rejected(data: dict[str, Any], match: str) -> None:
         validate(data)
 
 
+def test_another_repos_unknown_keys_are_ignored() -> None:
+    """It may use a newer ci-infrastructure than this repo has locked."""
+    matrix = {"build": {"include": [{"platform": "x"}], "new": 1}}
+    data = {
+        "package": {**_PACKAGE, "abi": "2.6"},
+        "deps": [{**_DEP, "release": {"deb": "x"}}],
+        "matrix": matrix,
+        "deploy": {"deb": {}},
+    }
+    assert validate(data, other_repo=True) == validate(
+        {"package": _PACKAGE, "deps": [_DEP], "matrix": {"build": {"include": [{"platform": "x"}]}}}
+    )
+    for own in (data, {"package": _PACKAGE, "matrix": matrix}):
+        with pytest.raises(ManifestSchemaError):
+            validate(own)
+
+
+def test_another_repos_known_keys_are_still_checked() -> None:
+    with pytest.raises(ManifestSchemaError, match=r"\[package\]\.visibility"):
+        validate({"package": {**_PACKAGE, "visibility": "secret"}}, other_repo=True)
+
+
+@pytest.mark.parametrize("other_repo", [False, True])
+def test_a_newer_schema_is_rejected_before_anything_else(other_repo: bool) -> None:
+    with pytest.raises(ManifestSchemaError, match=r"schema = 2 needs a newer ci-infrastructure"):
+        validate({"schema": 2, "package": {"renamed": True}}, other_repo=other_repo)
+
+
+@pytest.mark.parametrize("schema", [0, "1", True])
+def test_schema_is_a_positive_integer(schema: object) -> None:
+    with pytest.raises(ManifestSchemaError, match="schema"):
+        validate({"schema": schema, "package": _PACKAGE})
+    assert validate({"schema": 1, "package": _PACKAGE}) == validate({"package": _PACKAGE})
+
+
 def test_json_schema_uses_toml_keys() -> None:
     props = ManifestFile.model_json_schema(by_alias=True)["$defs"]["DepTable"]["properties"]
     assert "compiler-inputs" in props

@@ -36,6 +36,7 @@ from ci_infrastructure.generate_downstream_ci import (
     _write_or_check_path,
     compute_transitive_consumers,
     derive_cross_repo_needs,
+    parse_manifest,
     parse_manifest_text,
     render_orchestrator_workflow,
     render_sync_branch_workflow,
@@ -1855,6 +1856,20 @@ def test_a_trigger_target_not_rolled_out_is_skipped_with_a_warning(
     assert "::warning::" in err
     assert "ecmwf/absent" in err
     assert "not rolled out yet" in err
+
+
+def test_only_siblings_may_use_unknown_keys(tmp_path: Path) -> None:
+    newer = _trigger_manifest("down", "ecmwf/down", []).replace("[package]\n", "[package]\nabi = '1'\n", 1)
+    path = tmp_path / "down" / ".ci" / "manifest.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text(newer)
+    local = parse_manifest_text(_trigger_manifest("up", "ecmwf/up", ["ecmwf/down"]), tmp_path / ".ci/manifest.toml")
+
+    got = _fetch_sibling_manifests(local, None, ".ci/manifest.toml", sibling_root=tmp_path)
+
+    assert [m.repo for m in got] == ["ecmwf/up", "ecmwf/down"]
+    with pytest.raises(SchemaError, match="abi"):
+        parse_manifest(path)
 
 
 def test_no_warning_when_every_trigger_target_resolves(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

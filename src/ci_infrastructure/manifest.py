@@ -102,6 +102,10 @@ def _check_compiler_inputs(v: tuple[str, ...]) -> tuple[str, ...]:
     return cleaned
 
 
+# Raise it for a change that an older ci-infrastructure must not ignore in another repo's manifest.
+SCHEMA_VERSION: Final = 1
+
+
 class _Table(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -532,12 +536,12 @@ class MatrixKindTable(_Table):
 
     @model_validator(mode="before")
     @classmethod
-    def _no_unknown_keys(cls, data: Any) -> Any:
+    def _no_unknown_keys(cls, data: Any, info: ValidationInfo) -> Any:
         if not isinstance(data, dict):
             raise ValueError(f"must be a table (got {type(data).__name__})")
         allowed = {f.alias or name for name, f in cls.model_fields.items()}
         unknown = set(data.keys()) - allowed
-        if unknown:
+        if unknown and not (info.context or {}).get("other_repo"):
             raise ValueError(f"has unknown key(s) {sorted(unknown)}; allowed: {sorted(allowed)}")
         return data
 
@@ -626,6 +630,7 @@ class DownstreamTable(_Table):
 class ManifestFile(_Table):
     """The whole of `.ci/manifest.toml`."""
 
+    schema_version: StrictInt = Field(default=1, alias="schema", ge=1)
     package: PackageTable
     deps: tuple[DepTable, ...] = ()
     packages: dict[str, PackageEntry] = Field(default_factory=dict)
@@ -794,10 +799,21 @@ def _check_leg_identities(kind: str, legs: Sequence[Mapping[str, Any]], compiler
         seen[identity] = leg
 
 
-def validate(data: Mapping[str, Any]) -> ManifestFile:
-    """Validate a loaded manifest; the first violation raises in TOML notation (`[matrix.build].publishes ...`)."""
+def validate(data: Mapping[str, Any], *, other_repo: bool = False) -> ManifestFile:
+    """Validate a loaded manifest; the first violation raises in TOML notation (`[matrix.build].publishes ...`).
+
+    Another repo may already use keys of a newer ci-infrastructure: `other_repo` ignores unknown ones.
+    """
+    schema = data.get("schema", 1)
+    if isinstance(schema, int) and schema > SCHEMA_VERSION:
+        raise ManifestSchemaError(
+            f"schema = {schema} needs a newer ci-infrastructure, this one reads up to {SCHEMA_VERSION}; "
+            "update the ci-infrastructure that this run uses"
+        )
     try:
-        return ManifestFile.model_validate(data)
+        return ManifestFile.model_validate(
+            data, extra="ignore" if other_repo else "forbid", context={"other_repo": other_repo}
+        )
     except ValidationError as exc:
         raise ManifestSchemaError(_format_validation_error(exc)) from exc
 

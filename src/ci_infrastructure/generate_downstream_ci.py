@@ -306,13 +306,13 @@ def parse_manifest(path: Path) -> Manifest:
 
 
 def parse_manifest_text(text: str, path: Path) -> Manifest:
-    """`path` is used only in error messages."""
-    return _build_manifest(path, tomllib.loads(text))
+    """Another repo's manifest; `path` is used only in error messages."""
+    return _build_manifest(path, tomllib.loads(text), other_repo=True)
 
 
-def _build_manifest(path: Path, raw_dict: dict[str, Any]) -> Manifest:
+def _build_manifest(path: Path, raw_dict: dict[str, Any], *, other_repo: bool = False) -> Manifest:
     try:
-        raw = validate_manifest(raw_dict)
+        raw = validate_manifest(raw_dict, other_repo=other_repo)
     except ManifestSchemaError as exc:
         raise SchemaError(f"{path}: {exc}") from exc
     if raw.package.repo is None:

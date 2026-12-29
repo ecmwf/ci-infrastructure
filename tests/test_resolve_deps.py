@@ -559,6 +559,20 @@ def test_bfs_reads_pinned_manifests_at_the_pin(monkeypatch: pytest.MonkeyPatch) 
     assert requested == [("o/middle", "main"), ("o/base", _PINNED)]
 
 
+def test_only_other_repos_may_use_unknown_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    newer = _MIDDLE_MANIFEST.replace("[package]\n", "[package]\nabi = '1'\n", 1)
+    assert newer != _MIDDLE_MANIFEST
+    monkeypatch.setattr(
+        resolve_deps,
+        "fetch_manifests_layer",
+        lambda repos_refs, *_: {rr: (newer if rr[0] == "o/middle" else None, False) for rr in repos_refs},
+    )
+    cache, _ = bfs_load_manifests([_dep_spec("middle")], None, None, ".ci/manifest.toml")
+    assert cache[(Repo("o/middle"), Ref("main"))] == parse_manifest(_MIDDLE_MANIFEST)
+    with pytest.raises(ValueError, match="abi"):
+        parse_manifest(newer)
+
+
 @pytest.mark.parametrize(
     ("pin", "expected"),
     [
