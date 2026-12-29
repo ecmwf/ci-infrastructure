@@ -54,6 +54,8 @@ title = "Regenerate downstream-CI workflows"
 [repos.polytope]
 [repos.cfgrib]
 [repos.pdbufr]
+[repos.grib-check]
+[repos.danu]
 [repos.earthkit-data]
 [repos.earthkit-geo]
 [repos.earthkit-hydro]
