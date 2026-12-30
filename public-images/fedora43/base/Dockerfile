@@ -28,6 +28,7 @@ RUN dnf -y install \
     zstd \
     make \
     redhat-rpm-config \
+    rpm-build \
     python3 \
     python3-devel \
     python3-pip \

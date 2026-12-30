@@ -215,6 +215,16 @@ done
 echo "uniform: zlib, ncurses, OpenSSL, libuuid, libcurl, and OpenJPEG headers, git, ssh, gh, curl, wget, cmake, ninja, make, bison, flex, jq, unzip, bzip2, zstd, sudo, gpg, diffutils, procps"
 
 if [ "$mode" = image ]; then
+  # Without them CPack writes debs with no Depends, and no RPMs at all.
+  case "${DECLARES%%/*}" in
+    debian*|ubuntu*) packager=dpkg-shlibdeps ;;
+    fedora*|rocky[0-9]*|manylinux*) packager=rpmbuild ;;
+    *) packager="" ;;
+  esac
+  [ -z "$packager" ] || command -v "$packager" >/dev/null || fail "$packager is missing; every base lists dpkg-dev or rpm-build"
+fi
+
+if [ "$mode" = image ]; then
   # Not grep -q: older ssh gets SIGPIPE when grep exits early, and pipefail fails the check.
   ssh -G github.com 2>/dev/null | grep -x "port 443" >/dev/null || fail "ssh to github.com does not go over port 443; see public-images/ssh"
 fi

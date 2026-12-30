@@ -70,7 +70,7 @@ The build context is the repo root. `docker buildx` is required.
 
 ```sh
 ./build-image.sh ubuntu24.04/base                  # build
-./build-image.sh --test ubuntu24.04/base           # build and verify
+./build-image.sh --test ubuntu24.04/base           # verify the image just built
 ./build-image.sh --print-tag ubuntu24.04/clang18   # the tag it would get
 ./build-image.sh --discover --mode publish         # what CI would build now
 ./build-image.sh ubuntu24.04/base --push           # needs PUBLIC_ECCR_ROBOT_NAME/_TOKEN
