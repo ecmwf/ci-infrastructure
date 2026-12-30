@@ -31,6 +31,7 @@ RUN dnf -y install dnf-plugins-core \
     zstd \
     make \
     redhat-rpm-config \
+    rpm-build \
     python3.12 \
     python3.12-devel \
     python3.12-pip \
