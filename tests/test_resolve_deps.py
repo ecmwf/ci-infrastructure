@@ -192,8 +192,7 @@ def _resolve(
         own_sha=Sha("d" * 40),
         matrix_entry=leg,
         manifest_cache=manifest_cache or {},
-        sync_branch=None,
-        sync_exists_by_repo={},
+        sync_refs={},
         sha_cache={},
         artifact_index=s3_store.ArtifactIndex(),
         run_state_cache={},
@@ -370,8 +369,7 @@ def _classify(plans: Plans, ref: Ref, lane: Execution = EXECUTION_RUNNER, **kw: 
         sha=Sha(BRANCH_HEAD),
         artifact_name=ArtifactName(f"base-{lane}"),
         manifest_cache={},
-        sync_branch=None,
-        sync_exists_by_repo={},
+        sync_refs={},
         can_dispatch=True,
         lane=lane,
         dispatch_plans=plans,
@@ -549,14 +547,28 @@ def test_bfs_reads_pinned_manifests_at_the_pin(monkeypatch: pytest.MonkeyPatch) 
     requested: list[tuple[str, str]] = []
 
     def layer(
-        repos_refs: Any, sync_branch: Any, token: Any, path: Any
-    ) -> dict[tuple[str, str], tuple[str | None, bool]]:
+        repos_refs: Any, candidates: Any, token: Any, path: Any
+    ) -> dict[tuple[str, str], tuple[str | None, str | None]]:
         requested.extend(repos_refs)
-        return {rr: (_MIDDLE_MANIFEST if rr[0] == "o/middle" else None, False) for rr in repos_refs}
+        return {rr: (_MIDDLE_MANIFEST if rr[0] == "o/middle" else None, None) for rr in repos_refs}
 
     monkeypatch.setattr(resolve_deps, "fetch_manifests_layer", layer)
-    bfs_load_manifests([_dep_spec("middle")], None, None, ".ci/manifest.toml", pins={Repo("o/base"): _PINNED})
+    bfs_load_manifests([_dep_spec("middle")], (), None, ".ci/manifest.toml", pins={Repo("o/base"): _PINNED})
     assert requested == [("o/middle", "main"), ("o/base", _PINNED)]
+
+
+def test_each_repo_is_read_at_its_own_matching_sync_branch(monkeypatch: pytest.MonkeyPatch) -> None:
+    matched = {"o/middle": "sync/a/b", "o/base": "sync/a"}
+    monkeypatch.setattr(
+        resolve_deps,
+        "fetch_manifests_layer",
+        lambda repos_refs, *_: {
+            (repo, ref): (_MIDDLE_MANIFEST if repo == "o/middle" else None, matched[repo]) for repo, ref in repos_refs
+        },
+    )
+    cache, sync_refs = bfs_load_manifests([_dep_spec("middle")], ["sync/a/b", "sync/a"], None, ".ci/manifest.toml")
+    assert sync_refs == matched
+    assert set(cache) == set(matched.items())
 
 
 def test_only_other_repos_may_use_unknown_keys(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -565,9 +577,9 @@ def test_only_other_repos_may_use_unknown_keys(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(
         resolve_deps,
         "fetch_manifests_layer",
-        lambda repos_refs, *_: {rr: (newer if rr[0] == "o/middle" else None, False) for rr in repos_refs},
+        lambda repos_refs, *_: {rr: (newer if rr[0] == "o/middle" else None, None) for rr in repos_refs},
     )
-    cache, _ = bfs_load_manifests([_dep_spec("middle")], None, None, ".ci/manifest.toml")
+    cache, _ = bfs_load_manifests([_dep_spec("middle")], (), None, ".ci/manifest.toml")
     assert cache[(Repo("o/middle"), Ref("main"))] == parse_manifest(_MIDDLE_MANIFEST)
     with pytest.raises(ValueError, match="abi"):
         parse_manifest(newer)
@@ -919,8 +931,7 @@ def _resolve_while_base_builds(
         own_sha=Sha("d" * 40),
         matrix_entry=dict(_LEG),
         manifest_cache={},
-        sync_branch=None,
-        sync_exists_by_repo={},
+        sync_refs={},
         sha_cache={},
         artifact_index=s3_store.ArtifactIndex(),
         run_state_cache={},

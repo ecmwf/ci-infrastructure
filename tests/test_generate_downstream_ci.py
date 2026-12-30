@@ -1792,11 +1792,11 @@ def test_local_sibling_layer_reads_clones_and_skips_missing(tmp_path: Path) -> N
         ".ci/manifest.toml",
     )
 
-    assert got[("ecmwf/upstream", "develop")] == ('[package]\nname = "up"\n', False)
-    assert got[("ecmwf/absent", "develop")] == (None, False)
+    assert got[("ecmwf/upstream", "develop")] == ('[package]\nname = "up"\n', None)
+    assert got[("ecmwf/absent", "develop")] == (None, None)
     for ref in ("some-feature-branch", "HEAD"):
         got = _local_sibling_layer([("ecmwf/upstream", ref)], tmp_path, ".ci/manifest.toml")
-        assert got[("ecmwf/upstream", ref)] == ('[package]\nname = "up"\n', False)
+        assert got[("ecmwf/upstream", ref)] == ('[package]\nname = "up"\n', None)
 
 
 def _trigger_manifest(name: str, repo: str, targets: list[str]) -> str:
@@ -1815,7 +1815,7 @@ def test_warns_when_a_trigger_target_manifest_is_unreadable_on_github(
 ) -> None:
     local = parse_manifest_text(_trigger_manifest("up", "ecmwf/up", ["ecmwf/absent"]), tmp_path / ".ci/manifest.toml")
     monkeypatch.setattr(
-        generate_downstream_ci, "fetch_manifests_layer", lambda layer, **_: {rr: (None, False) for rr in layer}
+        generate_downstream_ci, "fetch_manifests_layer", lambda layer, **_: {rr: (None, None) for rr in layer}
     )
 
     _fetch_sibling_manifests(local, None, ".ci/manifest.toml")
@@ -2449,8 +2449,7 @@ def test_every_repo_lists_its_sync_branch_prs(tmp_path: Path, monkeypatch: pytes
         assert doc[True] == {"pull_request_target": {"types": ["opened", "reopened", "closed"]}}
         job = doc["jobs"]["list"]
         assert job["if"] == (
-            "(startsWith(github.head_ref, 'sync/') || startsWith(github.head_ref, 'feature/')) "
-            "&& github.event.pull_request.head.repo.full_name == github.repository"
+            "startsWith(github.head_ref, 'sync/') && github.event.pull_request.head.repo.full_name == github.repository"
         )
         (step,) = job["steps"]
         assert step["uses"] == "ecmwf/ci-infrastructure/actions/sync-branch-prs@main"

@@ -69,7 +69,7 @@ from ._github_api import make_artifact_name as _make_artifact_name
 from ._github_api import resolve_ref_to_sha as _resolve_ref_to_sha
 from .manifest import DepTable, _check_repo
 from .manifest import validate as validate_manifest
-from .sync_branch import is_sync_branch
+from .sync_branch import sync_candidates
 
 _SHA_PIN_RE: Final = re.compile(r"[0-9a-f]{40}")
 
@@ -477,13 +477,10 @@ def producer_leg(
 def is_normal_ref(
     spec: DepSpec,
     ref: Ref,
-    sync_branch: Ref | None,
-    sync_exists_by_repo: Mapping[Repo, bool],
+    sync_refs: Mapping[Repo, Ref],
 ) -> bool:
-    """Declared ref or a valid sync/ or feature/ override; only then is auto-dispatch allowed."""
-    if sync_branch and sync_exists_by_repo.get(spec.repo, False):
-        return ref == sync_branch
-    return ref == spec.ref
+    """Declared ref or a valid sync/ override; only then is auto-dispatch allowed."""
+    return ref == sync_refs.get(spec.repo, spec.ref)
 
 
 def plan_record(plan: DispatchPlan, *, from_sha: str, branch: str, pin: str) -> dict[str, object]:
@@ -577,8 +574,7 @@ def _classify_orphan_pin(
     sha: Sha,
     artifact_name: ArtifactName,
     manifest_cache: Mapping[tuple[Repo, Ref], Manifest],
-    sync_branch: Ref | None,
-    sync_exists_by_repo: Mapping[Repo, bool],
+    sync_refs: Mapping[Repo, Ref],
     can_dispatch: bool,
     lane: Execution,
     dispatch_plans: dict[tuple[Repo, Ref, Execution], DispatchPlan],
@@ -593,7 +589,7 @@ def _classify_orphan_pin(
     producer_manifest = manifest_cache.get((spec.repo, ref))
     rerun_id = ci_run.id if can_dispatch and ci_run is not None and ci_run.head_repo == spec.repo else None
     pinned = bool(pins and spec.repo in pins)
-    if (pinned or not is_normal_ref(spec, ref, sync_branch, sync_exists_by_repo)) and rerun_id is not None:
+    if (pinned or not is_normal_ref(spec, ref, sync_refs)) and rerun_id is not None:
         dispatch_plans.setdefault(key, DispatchPlan(spec.repo, ref, sha, lane, rerun_id=rerun_id))
         return "triggered rebuild"
 
@@ -605,7 +601,7 @@ def _classify_orphan_pin(
             "that commit's CI did not publish this leg.",
         )
 
-    if not is_normal_ref(spec, ref, sync_branch, sync_exists_by_repo):
+    if not is_normal_ref(spec, ref, sync_refs):
         raise LegError(
             spec.package,
             f"dep '{spec.package}' from {spec.repo}@{ref} is pinned to a non-default ref but "
@@ -822,8 +818,7 @@ def resolve_leg(
     own_sha: Sha,
     matrix_entry: Mapping[str, Any],
     manifest_cache: Mapping[tuple[Repo, Ref], Manifest],
-    sync_branch: Ref | None,
-    sync_exists_by_repo: Mapping[Repo, bool],
+    sync_refs: Mapping[Repo, Ref],
     sha_cache: dict[tuple[Repo, Ref], Sha],
     artifact_index: s3_store.ArtifactIndex,
     run_state_cache: dict[tuple[Repo, Sha, Execution], WorkflowRuns],
@@ -870,10 +865,8 @@ def resolve_leg(
             ref = parent_ref
         elif spec.repo in pins:
             ref = pins[spec.repo]
-        elif sync_branch and sync_exists_by_repo.get(spec.repo, False):
-            ref = sync_branch
         else:
-            ref = spec.ref
+            ref = sync_refs.get(spec.repo, spec.ref)
         producer = manifest_cache.get((spec.repo, ref))
         info = producer.packages.get(spec.package) if producer is not None else None
 
@@ -1017,7 +1010,7 @@ def resolve_leg(
                 bool(run.run_ids)
                 and can_dispatch
                 and spec.repo not in pins
-                and is_normal_ref(spec, ref, sync_branch, sync_exists_by_repo)
+                and is_normal_ref(spec, ref, sync_refs)
                 and s3_store.builds_other_variants(
                     artifact_name, run.run_ids, artifact_index.run_markers(f"{spec.package}-{sha}-")
                 )
@@ -1044,8 +1037,7 @@ def resolve_leg(
                     sha=sha,
                     artifact_name=artifact_name,
                     manifest_cache=manifest_cache,
-                    sync_branch=sync_branch,
-                    sync_exists_by_repo=sync_exists_by_repo,
+                    sync_refs=sync_refs,
                     can_dispatch=can_dispatch,
                     lane=lane,
                     dispatch_plans=plans,
@@ -1195,8 +1187,7 @@ def resolve_packages(
     own_ref: Ref,
     matrix_entry: Mapping[str, Any],
     manifest_cache: Mapping[tuple[Repo, Ref], Manifest],
-    sync_branch: Ref | None,
-    sync_exists_by_repo: Mapping[Repo, bool],
+    sync_refs: Mapping[Repo, Ref],
     sha_cache: dict[tuple[Repo, Ref], Sha],
     artifact_index: s3_store.ArtifactIndex,
     run_state_cache: dict[tuple[Repo, Sha, Execution], WorkflowRuns],
@@ -1229,8 +1220,7 @@ def resolve_packages(
                 own_sha=own_sha,
                 matrix_entry=matrix_entry,
                 manifest_cache=manifest_cache,
-                sync_branch=sync_branch,
-                sync_exists_by_repo=sync_exists_by_repo,
+                sync_refs=sync_refs,
                 sha_cache=sha_cache,
                 artifact_index=artifact_index,
                 run_state_cache=run_state_cache,
@@ -1385,16 +1375,16 @@ def _legs_publishing(matrices: Mapping[str, Mapping[str, Any]], variants: set[st
 
 def bfs_load_manifests(
     root_deps: Sequence[DepSpec],
-    sync_branch: Ref | None,
+    candidates: Sequence[str],
     token: str | None,
     manifest_path: str,
     max_depth: int = 8,
     pins: Mapping[Repo, Ref] | None = None,
-) -> tuple[dict[tuple[Repo, Ref], Manifest], dict[Repo, bool]]:
-    """Returns (manifests, sync_branch exists per repo)."""
+) -> tuple[dict[tuple[Repo, Ref], Manifest], dict[Repo, Ref]]:
+    """Returns (manifests, the sync branch used per repo that has one of `candidates`)."""
     pins = pins or {}
     manifest_cache: dict[tuple[Repo, Ref], Manifest] = {}
-    sync_exists: dict[Repo, bool] = {}
+    sync_refs: dict[Repo, Ref] = {}
     queue: list[tuple[Repo, Ref]] = [(d.repo, pins.get(d.repo, d.ref)) for d in root_deps]
 
     for _depth in range(max_depth):
@@ -1402,15 +1392,15 @@ def bfs_load_manifests(
         if not layer:
             break
 
-        results = fetch_manifests_layer(layer, sync_branch, token, manifest_path)
+        results = fetch_manifests_layer(layer, candidates, token, manifest_path)
 
         next_queue: list[tuple[Repo, Ref]] = []
-        for (raw_repo, raw_ref), (text, sync_present) in results.items():
+        for (raw_repo, raw_ref), (text, sync_ref) in results.items():
             repo, ref = Repo(raw_repo), Ref(raw_ref)
-            if sync_branch and repo not in pins:
-                sync_exists.setdefault(repo, sync_present)
-                if sync_present and ref != sync_branch:
-                    next_queue.append((repo, sync_branch))
+            if sync_ref and repo not in pins:
+                sync_refs[repo] = Ref(sync_ref)
+                if ref != sync_ref:
+                    next_queue.append((repo, Ref(sync_ref)))
                     continue
             if text is None:
                 manifest_cache[(repo, ref)] = Manifest(
@@ -1433,7 +1423,7 @@ def bfs_load_manifests(
 
         queue = next_queue
 
-    return manifest_cache, sync_exists
+    return manifest_cache, sync_refs
 
 
 @click.command(help="Resolve dep tree for all matrix legs in a manifest.")
@@ -1442,7 +1432,7 @@ def bfs_load_manifests(
     "--current-branch",
     "current_branch",
     default="",
-    help="Branch being built; a sync/ or feature/ branch is used where an upstream has it too",
+    help="Branch being built; an upstream's open sync/ branch of that name, or of its closest parent, is used",
 )
 @click.option(
     "--matrix",
@@ -1525,9 +1515,7 @@ def _run(
             default_repo=self_repo or os.environ.get("GITHUB_REPOSITORY"),
         )
 
-    sync_branch: Ref | None = None
-    if current_branch and is_sync_branch(current_branch):
-        sync_branch = Ref(current_branch)
+    candidates = sync_candidates(current_branch)
 
     pins = parse_pin(pin)
     expected_in_run = frozenset(expected_artifacts.split())
@@ -1538,9 +1526,9 @@ def _run(
     # A fork's branch lives in the fork, never in this repo: it names nothing here.
     own_sha = Sha(own_pin) if own_pin else _resolve_own_sha(str(local_manifest.package.repo), current_branch, token)
 
-    manifest_cache, sync_exists = bfs_load_manifests(
+    manifest_cache, sync_refs = bfs_load_manifests(
         root_deps=local_manifest.external_deps(),
-        sync_branch=sync_branch,
+        candidates=candidates,
         token=token,
         manifest_path=upstream_manifest_path,
         pins=pins,
@@ -1556,7 +1544,7 @@ def _run(
     # Pull requests only, never downstream CI (a pin) or a sync branch: those test exactly one tree.
     allow_stale = (
         os.environ.get("GITHUB_EVENT_NAME") in _PULL_REQUEST_EVENTS
-        and sync_branch is None
+        and not candidates
         and all(r == own_repo for r in pins)
     )
     stale = StaleFallback(token) if allow_stale else None
@@ -1604,8 +1592,7 @@ def _run(
                         own_ref=own_ref,
                         matrix_entry=entry,
                         manifest_cache=manifest_cache,
-                        sync_branch=sync_branch,
-                        sync_exists_by_repo=sync_exists,
+                        sync_refs=sync_refs,
                         sha_cache=sha_cache,
                         artifact_index=artifact_index,
                         run_state_cache=run_state_cache,
@@ -1730,9 +1717,9 @@ def _run(
             f"::warning::{len(unresolved)} leg(s) will fail, as a dep of theirs is not to be had: "
             + ", ".join(unresolved)
         )
-    if sync_branch:
-        sync_repos = [r for r, present in sync_exists.items() if present]
-        print(f"'{sync_branch}' also used in: {', '.join(sync_repos) if sync_repos else '(none)'}")
+    if candidates:
+        used = ", ".join(f"{repo}@{ref}" for repo, ref in sync_refs.items())
+        print(f"Sync branches used for '{current_branch}': {used or '(none)'}")
 
 
 if __name__ == "__main__":
