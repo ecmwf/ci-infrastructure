@@ -258,28 +258,28 @@ def test_generator_and_resolver_expand_reuse_matrix_identically(tmp_path: Path) 
 
 def _layer(
     monkeypatch: pytest.MonkeyPatch, reply: dict[str, Any] | None
-) -> dict[tuple[str, str], tuple[str | None, bool]]:
+) -> dict[tuple[str, str], tuple[str | None, str | None]]:
     monkeypatch.setattr(_github_api, "gh_api_graphql", lambda query, token: reply)
-    return _github_api.fetch_manifests_layer([("o/up", "main")], "sync/x", None, ".ci/manifest.toml")
+    return _github_api.fetch_manifests_layer([("o/up", "main")], ["sync/x/y", "sync/x"], None, ".ci/manifest.toml")
+
+
+def _open_prs(count: int | None) -> dict[str, Any]:
+    return {"ref": None if count is None else {"associatedPullRequests": {"totalCount": count}}}
 
 
 @pytest.mark.parametrize(
-    ("sync_ref", "expected"),
-    [
-        ({"associatedPullRequests": {"totalCount": 1}}, True),
-        ({"associatedPullRequests": {"totalCount": 0}}, False),
-        (None, False),
-    ],
+    ("exact", "parent", "expected"),
+    [(1, None, "sync/x/y"), (None, 1, "sync/x"), (0, None, None), (None, 0, None), (None, None, None)],
 )
-def test_a_companion_branch_counts_only_with_an_open_pr(
-    monkeypatch: pytest.MonkeyPatch, sync_ref: dict[str, Any] | None, expected: bool
+def test_the_closest_companion_branch_with_an_open_pr_counts(
+    monkeypatch: pytest.MonkeyPatch, exact: int | None, parent: int | None, expected: str | None
 ) -> None:
-    reply = {"data": {"m_o_up_main": {"object": None}, "s_o_up": {"ref": sync_ref}}}
+    reply = {"data": {"m_o_up_main": {"object": None}, "s0_o_up": _open_prs(exact), "s1_o_up": _open_prs(parent)}}
     assert _layer(monkeypatch, reply) == {("o/up", "main"): (None, expected)}
 
 
 @pytest.mark.parametrize(
-    "reply", [None, {"data": {"m_o_up_main": {"object": None}, "s_o_up": {"ref": {"associatedPullRequests": None}}}}]
+    "reply", [None, {"data": {"m_o_up_main": {"object": None}, "s0_o_up": {"ref": {"associatedPullRequests": None}}}}]
 )
 def test_unreadable_pull_requests_fail(monkeypatch: pytest.MonkeyPatch, reply: dict[str, Any] | None) -> None:
     with pytest.raises(RuntimeError, match="pull-requests:read"):

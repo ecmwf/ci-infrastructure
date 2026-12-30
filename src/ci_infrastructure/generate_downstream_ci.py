@@ -59,7 +59,7 @@ from .manifest import (
     Visibility,
 )
 from .manifest import validate as validate_manifest
-from .sync_branch import SYNC_BRANCH_PREFIXES
+from .sync_branch import SYNC_BRANCH_PREFIX
 
 GENERATED_HEADER: Final = (
     "# GENERATED FILE - DO NOT EDIT.\n"
@@ -877,7 +877,7 @@ def _reader_mint_step(repos: Sequence[str] | str) -> Step:
 
 
 def _resolver_mint_step(repos: Sequence[str] | str) -> Step:
-    """Also pull-requests:read, to tell whether a sync/ or feature/ branch has an open pull request."""
+    """Also pull-requests:read, to tell whether a sync/ branch has an open pull request."""
     step = _reader_mint_step(repos)
     step["with"]["permissions"] += " pull-requests:read"
     return step
@@ -2057,12 +2057,12 @@ def _local_sibling_layer(
     layer: Sequence[tuple[str, str]],
     sibling_root: Path,
     manifest_path: str,
-) -> dict[tuple[str, str], tuple[str | None, bool]]:
+) -> dict[tuple[str, str], tuple[str | None, str | None]]:
     """fetch_manifests_layer from the working trees under `sibling_root`; refs are ignored."""
-    out: dict[tuple[str, str], tuple[str | None, bool]] = {}
+    out: dict[tuple[str, str], tuple[str | None, str | None]] = {}
     for repo, ref in layer:
         candidate = sibling_root / repo.split("/")[-1] / manifest_path
-        out[(repo, ref)] = (candidate.read_text() if candidate.is_file() else None, False)
+        out[(repo, ref)] = (candidate.read_text() if candidate.is_file() else None, None)
     return out
 
 
@@ -2094,7 +2094,7 @@ def _fetch_sibling_manifests(
         if sibling_root is not None:
             results = _local_sibling_layer(layer, sibling_root, manifest_path)
         else:
-            results = fetch_manifests_layer(layer, sync_branch=None, token=token, manifest_path=manifest_path)
+            results = fetch_manifests_layer(layer, sync_candidates=(), token=token, manifest_path=manifest_path)
         next_q: list[tuple[str, str]] = []
         for (repo, ref), (text, _sync) in results.items():
             if text is None:
@@ -2422,7 +2422,6 @@ def render_hpc_label_workflow(m: Manifest) -> str | None:
 
 def render_sync_branch_workflow(m: Manifest) -> str:
     """On a sync branch's pull request opening, reopening or closing, rewrite the list in all of them."""
-    on_sync_branch = " || ".join(f"startsWith(github.head_ref, '{p}')" for p in SYNC_BRANCH_PREFIXES)
     doc: dict[str, Any] = {
         "name": "[PR] Sync-branch pull requests",
         # Payload only, so pull_request_target is safe. Not `edited`: the job's own edits would re-trigger it.
@@ -2430,7 +2429,8 @@ def render_sync_branch_workflow(m: Manifest) -> str:
         "permissions": {},
         "jobs": {
             "list": {
-                "if": f"({on_sync_branch}) && github.event.pull_request.head.repo.full_name == github.repository",
+                "if": f"startsWith(github.head_ref, '{SYNC_BRANCH_PREFIX}') "
+                "&& github.event.pull_request.head.repo.full_name == github.repository",
                 "runs-on": SLIM_RUNNER,
                 "steps": [
                     {

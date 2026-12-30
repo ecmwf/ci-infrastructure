@@ -4,9 +4,9 @@
 
 name: Pick downstream ref
 description: >
-  Emit `try-branch` when it is a `sync/*` or `feature/*` branch with an
-  open pull request in `repo`, otherwise `fallback-ref`, so coordinated
-  cross-repo PRs build against each other. Stdlib-only python, no bootstrap.
+  For a `sync/*` branch, emit `try-branch` or else its closest parent
+  (`sync/a/b`, then `sync/a`) with an open pull request in `repo`, otherwise
+  `fallback-ref`, so coordinated cross-repo PRs build against each other. Stdlib-only python, no bootstrap.
 
 inputs:
   repo:
@@ -16,7 +16,7 @@ inputs:
     description: 'Branch name to probe; usually the upstream-side branch we were called from.'
     required: true
   fallback-ref:
-    description: 'Ref to use unless try-branch is a `sync/*` or `feature/*` branch with an open pull request in `repo` (typically the manifest ref).'
+    description: 'Ref to use unless try-branch is a `sync/*` branch and it or a parent has an open pull request in `repo` (typically the manifest ref).'
     required: true
   token:
     description: 'Token with contents:read and pull-requests:read on `repo`. Defaults to github.token.'
@@ -78,20 +78,23 @@ runs:
           exit 1
         fi
 
-        if ! PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" \
-            "$python" -m ci_infrastructure.sync_branch "$TRY_BRANCH"; then
+        candidates="$(PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" \
+          "$python" -m ci_infrastructure.sync_branch "$TRY_BRANCH")"
+        if [ -z "$candidates" ]; then
           echo "ref=$FALLBACK_REF" >> "$GITHUB_OUTPUT"
-          echo "'$TRY_BRANCH' is not a sync/ or feature/ branch; using '$FALLBACK_REF'."
+          echo "'$TRY_BRANCH' is not a sync/ branch; using '$FALLBACK_REF'."
           exit 0
         fi
-        if ! open_prs="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f "head=${REPO%%/*}:$TRY_BRANCH" --jq length)"; then
-          echo "::error title=pick-ref::cannot list the pull requests of $REPO; the token needs pull-requests:read there." >&2
-          exit 1
-        fi
-        if [ "$open_prs" -gt 0 ]; then
-          echo "ref=$TRY_BRANCH" >> "$GITHUB_OUTPUT"
-          echo "Branch '$TRY_BRANCH' has an open pull request in $REPO; using it."
-        else
-          echo "ref=$FALLBACK_REF" >> "$GITHUB_OUTPUT"
-          echo "Branch '$TRY_BRANCH' has no open pull request in $REPO; falling back to '$FALLBACK_REF'."
-        fi
+        while IFS= read -r branch; do
+          if ! open_prs="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f "head=${REPO%%/*}:$branch" --jq length </dev/null)"; then
+            echo "::error title=pick-ref::cannot list the pull requests of $REPO; the token needs pull-requests:read there." >&2
+            exit 1
+          fi
+          if [ "$open_prs" -gt 0 ]; then
+            echo "ref=$branch" >> "$GITHUB_OUTPUT"
+            echo "Branch '$branch' has an open pull request in $REPO; using it."
+            exit 0
+          fi
+        done <<< "$candidates"
+        echo "ref=$FALLBACK_REF" >> "$GITHUB_OUTPUT"
+        echo "Neither '$TRY_BRANCH' nor a parent of it has an open pull request in $REPO; falling back to '$FALLBACK_REF'."

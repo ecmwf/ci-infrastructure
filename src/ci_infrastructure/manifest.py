@@ -275,8 +275,8 @@ class DepTable(_Table):
     )
     ref: str | None = Field(
         default=None,
-        description="Branch, tag or 40-char SHA; required with `repo`. A `sync/` or `feature/` branch of the "
-        "same name in the upstream overrides it. A package of this repo is built from the same commit.",
+        description="Branch, tag or 40-char SHA; required with `repo`. The upstream's matching `sync/` "
+        "branch overrides it. A package of this repo is built from the same commit.",
     )
     compiler_inputs: tuple[str, ...] | None = Field(
         default=None,
