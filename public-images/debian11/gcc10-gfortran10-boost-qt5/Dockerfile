@@ -5,10 +5,13 @@
 FROM eccr.ecmwf.int/public-ci-images/debian11-base:latest
 
 # Bullseye has no Qt6; ecflow accepts Qt5, which needs no Core5Compat.
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc-10 \
     g++-10 \
     gfortran-10 \
+    gfortran \
+    file \
+    libtool \
     libboost-all-dev \
     qtbase5-dev \
     libqt5svg5-dev \

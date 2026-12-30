@@ -5,9 +5,9 @@
 FROM rockylinux/rockylinux:10.1
 
 # CRB supplies ninja and the UI variant's static Boost.
-RUN dnf -y install dnf-plugins-core \
+RUN dnf -y install --setopt=install_weak_deps=False dnf-plugins-core \
  && dnf config-manager --set-enabled crb \
- && dnf -y install \
+ && dnf -y install --setopt=install_weak_deps=False \
     sudo \
     git \
     openssh-clients \
@@ -29,6 +29,7 @@ RUN dnf -y install dnf-plugins-core \
     bzip2 \
     zstd \
     make \
+    rpm-build \
     redhat-rpm-config \
     python3 \
     python3-devel \
@@ -43,7 +44,7 @@ RUN dnf -y install dnf-plugins-core \
 RUN python3 -m pip install --no-cache-dir pytest
 
 RUN dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo \
- && dnf -y install gh \
+ && dnf -y install --setopt=install_weak_deps=False gh \
  && dnf clean all && rm -rf /var/cache/dnf
 
 COPY public-images/distrust-emudhra.sh /tmp/

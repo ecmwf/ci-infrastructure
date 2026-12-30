@@ -7,10 +7,12 @@ FROM eccr.ecmwf.int/public-ci-images/debian13-base:latest
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc-14 \
     g++-14 \
     gfortran-14 \
+    file \
+    libtool \
     libboost-all-dev \
     qt6-base-dev \
     qt6-svg-dev \

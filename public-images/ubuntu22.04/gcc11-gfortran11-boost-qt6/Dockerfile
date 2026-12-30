@@ -7,10 +7,13 @@ FROM eccr.ecmwf.int/public-ci-images/ubuntu22.04-base:latest
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Jammy names Qt 6 module packages libqt6<module>6-dev, not qt6-<module>-dev.
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc-11 \
     g++-11 \
     gfortran-11 \
+    gfortran \
+    file \
+    libtool \
     libboost-all-dev \
     qt6-base-dev \
     libqt6svg6-dev \

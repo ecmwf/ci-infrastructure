@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 FROM eccr.ecmwf.int/public-ci-images/fedora43-base:latest
 
-RUN dnf -y install \
+RUN dnf -y install --setopt=install_weak_deps=False \
     gcc \
     gcc-c++ \
     gcc-gfortran \

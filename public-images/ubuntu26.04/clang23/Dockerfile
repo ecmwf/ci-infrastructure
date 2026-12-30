@@ -12,7 +12,7 @@ RUN curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
     https://apt.llvm.org/resolute/ llvm-toolchain-resolute-23 main" \
     > /etc/apt/sources.list.d/llvm-23.list
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     clang-23 \
     clang++-23 \
     clang-tidy-23 \

@@ -5,10 +5,12 @@
 FROM eccr.ecmwf.int/public-ci-images/ubuntu24.04-base:latest
 
 # No clang variant: libopenmpi-dev Depends on gcc-13 and gfortran-13.
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc-13 \
     g++-13 \
     gfortran-13 \
+    file \
+    libtool \
     libopenmpi-dev \
     openmpi-bin \
  && rm -rf /var/lib/apt/lists/*

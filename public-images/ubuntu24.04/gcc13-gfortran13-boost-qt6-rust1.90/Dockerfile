@@ -5,10 +5,12 @@
 FROM eccr.ecmwf.int/public-ci-images/ubuntu24.04-base:latest
 
 # The boost-qt6 image's packages, so ecflow's Rust bindings can build ecFlow too.
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc-13 \
     g++-13 \
     gfortran-13 \
+    file \
+    libtool \
     libboost-all-dev \
     qt6-base-dev \
     qt6-svg-dev \

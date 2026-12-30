@@ -6,7 +6,7 @@ FROM fedora:43
 
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
 
-RUN dnf -y install \
+RUN dnf -y install --setopt=install_weak_deps=False \
     sudo \
     git \
     openssh-clients \
@@ -27,6 +27,7 @@ RUN dnf -y install \
     bzip2 \
     zstd \
     make \
+    rpm-build \
     redhat-rpm-config \
     python3 \
     python3-devel \

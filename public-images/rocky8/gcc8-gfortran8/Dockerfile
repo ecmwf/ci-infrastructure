@@ -5,7 +5,7 @@
 FROM eccr.ecmwf.int/public-ci-images/rocky8-base:latest
 
 # Rocky 8's own gcc 8.5, not an SCL toolset: the Atos HPC GNU builds target it.
-RUN dnf -y install gcc gcc-c++ gcc-gfortran \
+RUN dnf -y install --setopt=install_weak_deps=False gcc gcc-c++ gcc-gfortran \
  && dnf clean all && rm -rf /var/cache/dnf
 
 # Manifests ask for <tool>-<version>; the RPMs (here and on fedora) ship only

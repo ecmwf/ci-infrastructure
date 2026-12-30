@@ -6,10 +6,12 @@ FROM eccr.ecmwf.int/public-ci-images/ubuntu24.04-base:latest
 
 # ecflow's ENABLE_UI (ON by default) requires Qt Widgets, Gui, Network, Svg and
 # Core5Compat; the optional Charts switches ECFLOW_LOGVIEW on.
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc-13 \
     g++-13 \
     gfortran-13 \
+    file \
+    libtool \
     libboost-all-dev \
     qt6-base-dev \
     qt6-svg-dev \
